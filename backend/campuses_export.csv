@@ -1,0 +1,69 @@
+short_code,name,is_active,domains
+AUA,Adventist University of Africa,True,aua.ac.ke
+AIU,Africa International University,True,aiu.ac.ke
+ANU,Africa Nazarene University,True,anu.ac.ke
+AKU,Aga Khan University,True,aku.edu
+AUC,Alupe University,True,auc.ac.ke
+AMIU,AMREF International University,True,amref.ac.ke
+BUC,Bomet University College,True,buc.ac.ke
+CUEA,Catholic University of Eastern Africa,True,cuea.edu
+CHUKA,Chuka University,True,chuka.ac.ke
+DAYSTAR,Daystar University,True,daystar.ac.ke
+DKUT,Dedan Kimathi University of Technology,True,dkut.ac.ke
+TEAU,East African University,True,teau.ac.ke
+EGERTON,Egerton University,True,egerton.ac.ke
+GARISSA,Garissa University,True,garissauniversity.ac.ke
+GRETSA,GRETSA University,True,gretsauniversity.ac.ke
+HEKIMA,Hekima University College,True,hekima.ac.ke
+ILU,International Leadership University,True,kenya.ilu.edu;ilu.edu
+JOOUST,Jaramogi Oginga Odinga University of Science and Technology,True,jooust.ac.ke
+JKUAT,Jomo Kenyatta University of Agriculture and Technology,True,jkuat.ac.ke
+KABARAK,Kabarak University,True,kabarak.ac.ke
+KAFU,Kaimosi Friends University,True,kafu.ac.ke
+KARATINA,Karatina University,True,karatinauniversity.ac.ke
+KCA,KCA University,True,kca.ac.ke
+KHU,Kenya Highlands University,True,khu.ac.ke
+KEMU,Kenya Methodist University,True,kemu.ac.ke
+KU,Kenyatta University,True,ku.ac.ke
+KIBU,Kibabii University,True,kibu.ac.ke
+KYU,Kirinyaga University,True,kyu.ac.ke
+KISII,Kisii University,True,kisiiuniversity.ac.ke
+LAIKIPIA,Laikipia University,True,laikipia.ac.ke
+LUKENYA,Lukenya University,True,lukenyauniversity.ac.ke
+MMARAU,Maasai Mara University,True,mmarau.ac.ke
+MKSU,Machakos University,True,mksu.ac.ke
+MASENO,Maseno University,True,maseno.ac.ke
+MMUST,Masinde Muliro University of Science and Technology,True,mmust.ac.ke
+MUST,Meru University of Science and Technology,True,must.ac.ke
+MOI,Moi University,True,mu.ac.ke
+MKU,Mount Kenya University,True,mku.ac.ke
+MMU,Multimedia University of Kenya,True,mmu.ac.ke
+MUT,Murang'a University of Technology,True,mut.ac.ke
+NDU,National Defence University,True,ndu.ac.ke
+PAC,Pan Africa Christian University,True,pacuniversity.ac.ke
+PIU,Pioneer International University,True,piu.ac.ke
+PU,Pwani University,True,pu.ac.ke
+RIU,RAF International University,True,riu.ac.ke
+RIARA,Riara University,True,riarauniversity.ac.ke
+RONGO,Rongo University,True,rongovarsity.ac.ke
+SCOTT,Scott Christian University,True,scott.ac.ke
+SEKU,South Eastern Kenya University,True,seku.ac.ke
+SPU,St Paul's University,True,spu.ac.ke
+STRATH,Strathmore University,True,strathmore.edu
+TTU,Taita Taveta University,True,ttu.ac.ke
+TANGAZA,Tangaza University College,True,tangaza.ac.ke
+TUK,Technical University of Kenya,True,tukenya.ac.ke
+TUM,Technical University of Mombasa,True,tum.ac.ke
+THARAKA,Tharaka University,True,tharaka.ac.ke
+CUK,The Co-operative University of Kenya,True,cuk.ac.ke
+PUEA,The Presbyterian University of East Africa,True,puea.ac.ke
+TUC,Turkana University College,True,tuc.ac.ke
+UMMA,Umma University,True,umma.ac.ke
+USIU,United States International University - Africa,True,usiu.ac.ke
+UEAB,"University of Eastern Africa, Baraton",True,ueab.ac.ke
+UOELD,University of Eldoret,True,uoeld.ac.ke
+UOEMBU,University of Embu,True,embuni.ac.ke
+KABIANGA,University of Kabianga,True,kabianga.ac.ke
+UON,University of Nairobi,True,uonbi.ac.ke
+UZIMA,Uzima University College,True,uzimauniversity.ac.ke
+ZETECH,Zetech University,True,zetech.ac.ke
