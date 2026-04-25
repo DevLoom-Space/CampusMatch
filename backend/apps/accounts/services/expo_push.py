@@ -1,4 +1,9 @@
+import logging
+
 import requests
+
+
+logger = logging.getLogger(__name__)
 
 
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
@@ -17,7 +22,7 @@ def send_expo_push(
     Token: ExponentPushToken[...]
     """
     if not token:
-        return
+        return {"ok": False, "error": "missing_token", "status_code": None}
 
     payload = {
         "to": token,
@@ -37,8 +42,40 @@ def send_expo_push(
 
     try:
         resp = requests.post(EXPO_PUSH_URL, json=payload, timeout=15)
-        # We don't crash app if Expo fails
         if resp.status_code >= 400:
-            print("Expo push error:", resp.status_code, resp.text)
+            logger.warning(
+                "Expo push error status=%s body=%s",
+                resp.status_code,
+                (resp.text or "")[:300],
+            )
+            return {
+                "ok": False,
+                "error": f"http_{resp.status_code}",
+                "status_code": resp.status_code,
+                "response": resp.text,
+            }
+
+        payload = {}
+        try:
+            payload = resp.json()
+        except Exception:
+            payload = {}
+
+        errors = payload.get("errors") if isinstance(payload, dict) else None
+        if errors:
+            return {
+                "ok": False,
+                "error": str(errors),
+                "status_code": resp.status_code,
+                "response": payload,
+            }
+
+        return {
+            "ok": True,
+            "error": "",
+            "status_code": resp.status_code,
+            "response": payload,
+        }
     except Exception as e:
-        print("Expo push exception:", str(e))
+        logger.warning("Expo push exception error=%s", str(e))
+        return {"ok": False, "error": str(e), "status_code": None}

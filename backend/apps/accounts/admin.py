@@ -6,6 +6,7 @@ from .models import FeedbackSubmission, User
 class UserAdmin(admin.ModelAdmin):
     list_display = (
         "email",
+        "campus_email",
         "phone",
         "campus",
         "is_verified",
@@ -20,7 +21,7 @@ class UserAdmin(admin.ModelAdmin):
         "campus",
     )
 
-    search_fields = ("email", "phone")
+    search_fields = ("email", "campus_email", "phone")
 
     readonly_fields = ("id",)
 

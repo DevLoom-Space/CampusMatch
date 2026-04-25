@@ -24,6 +24,7 @@ class SubscriptionPlanAdmin(admin.ModelAdmin):
 @admin.register(PaymentTransaction)
 class PaymentTransactionAdmin(admin.ModelAdmin):
     list_display = (
+        "transaction_id",
         "tx_ref",
         "user",
         "amount",
@@ -31,6 +32,7 @@ class PaymentTransactionAdmin(admin.ModelAdmin):
         "status",
         "provider",
         "created_at",
+        "updated_at",
         "verified_at",
     )
     list_filter = ("status", "provider")
@@ -39,6 +41,7 @@ class PaymentTransactionAdmin(admin.ModelAdmin):
         "user__email",
         "user__phone",
         "phone_number",
+        "transaction_id",
         "merchant_request_id",
         "checkout_request_id",
     )

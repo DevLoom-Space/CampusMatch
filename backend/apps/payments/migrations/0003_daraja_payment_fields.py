@@ -1,6 +1,4 @@
-# Generated for Daraja/M-Pesa checkout support
-
-import uuid
+# Generated for M-Pesa checkout support
 
 from django.db import migrations, models
 
@@ -15,7 +13,7 @@ class Migration(migrations.Migration):
         migrations.AlterField(
             model_name="paymenttransaction",
             name="provider",
-            field=models.CharField(default="daraja", max_length=30),
+            field=models.CharField(default="intasend", max_length=30),
         ),
         migrations.AddField(
             model_name="paymenttransaction",

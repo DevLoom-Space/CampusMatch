@@ -10,7 +10,8 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.core.mail import send_mail
+from django.db import IntegrityError, transaction
+from django.db.utils import NotSupportedError
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
@@ -20,16 +21,32 @@ from campuses.models import Campus
 from profiles.models import Profile
 from profiles.media import get_primary_photo_url
 from referrals.models import ReferralCode, Referral
+from services import send_notification
 from .models import FeedbackSubmission, Notification, PasswordResetCode, UserBlock
 from .privacy import can_view_last_seen
 from .usernames import validate_username_value
 
 User = get_user_model()
 
+CAMPUS_EMAIL_CONFLICT_ERROR = (
+    "This campus email is already associated with another account."
+)
+
 
 def generate_ref_code(length=10):
     alphabet = string.ascii_uppercase + string.digits
     return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+def _normalize_email_value(value: str | None) -> str:
+    return (value or "").strip().lower()
+
+
+def _campus_email_is_taken(email_address: str, *, exclude_user_id=None) -> bool:
+    queryset = User.objects.filter(campus_email__iexact=email_address)
+    if exclude_user_id:
+        queryset = queryset.exclude(id=exclude_user_id)
+    return queryset.exists()
 
 
 class RegisterSerializer(serializers.ModelSerializer):
@@ -242,12 +259,15 @@ class GoogleAuthSerializer(serializers.Serializer):
 def _resolve_campus_by_domain(domain: str):
     normalized_domain = domain.strip().lower()
 
-    exact_match = Campus.objects.filter(
-        domains__contains=[normalized_domain],
-        is_active=True,
-    ).first()
-    if exact_match:
-        return exact_match
+    try:
+        exact_match = Campus.objects.filter(
+            domains__contains=[normalized_domain],
+            is_active=True,
+        ).first()
+        if exact_match:
+            return exact_match
+    except NotSupportedError:
+        pass
 
     for campus in Campus.objects.filter(is_active=True):
         for allowed_domain in campus.domains or []:
@@ -338,20 +358,15 @@ def _send_school_email_verification_code(
 
     delivery_mode, debug_code = _resolve_email_delivery_mode(code)
 
-    from_email = (
-        os.getenv("DEFAULT_FROM_EMAIL")
-        or os.getenv("EMAIL_HOST_USER")
-        or "no-reply@campusmatch.app"
-    )
-    send_mail(
-        subject="Your CampusMatch verification code",
-        message=(
-            f"Your CampusMatch verification code is: {code}\n\n"
-            "This code expires in 10 minutes."
-        ),
-        from_email=from_email,
-        recipient_list=[school_email],
-        fail_silently=False,
+    send_notification(
+        recipient=user,
+        notification_type="account_verification",
+        context={
+            "code": code,
+            "recipient_email": school_email,
+            "expiry_minutes": 10,
+        },
+        delivery_key=f"account_verification:{user.id}:{code}",
     )
 
     return {
@@ -367,15 +382,25 @@ class VerifySchoolEmailSerializer(serializers.Serializer):
     school_email = serializers.EmailField()
 
     def validate_school_email(self, value):
-        domain = value.split("@")[-1].lower()
+        school_email = _normalize_email_value(value)
+        domain = school_email.split("@")[1].lower()
 
         campus = _resolve_campus_by_domain(domain)
+        if not campus:
+            raise serializers.ValidationError(
+                "Campus domain not recognized. Use your valid school email."
+            )
+
+        request_user = self.context["request"].user
+        if _campus_email_is_taken(school_email, exclude_user_id=request_user.id):
+            raise serializers.ValidationError(CAMPUS_EMAIL_CONFLICT_ERROR)
+
         self.context["campus"] = campus
-        return value
+        return school_email
 
     def save(self, **kwargs):
         user = self.context["request"].user
-        school_email = self.validated_data["school_email"].lower()
+        school_email = _normalize_email_value(self.validated_data["school_email"])
         return _send_school_email_verification_code(
             user=user,
             school_email=school_email,
@@ -390,7 +415,7 @@ class ConfirmSchoolEmailCodeSerializer(serializers.Serializer):
     def validate(self, attrs):
         from .models import EmailVerificationCode
 
-        school_email = attrs["school_email"].lower()
+        school_email = _normalize_email_value(attrs["school_email"])
         code = attrs["code"].strip()
         user = self.context["request"].user
 
@@ -432,44 +457,71 @@ class ConfirmSchoolEmailCodeSerializer(serializers.Serializer):
         return attrs
 
     def save(self, **kwargs):
-        user = self.context["request"].user
+        school_email = _normalize_email_value(self.context["school_email"])
         campus = self.context["campus"]
         verification = self.context["verification"]
 
-        verification.is_used = True
-        verification.save(update_fields=["is_used"])
+        try:
+            with transaction.atomic():
+                user = User.objects.select_for_update().get(
+                    pk=self.context["request"].user.pk
+                )
+                verification = (
+                    verification.__class__.objects.select_for_update()
+                    .filter(pk=verification.pk)
+                    .first()
+                )
 
-        verified_email = self.context["school_email"]
-        update_fields = []
+                if verification is None:
+                    raise serializers.ValidationError(
+                        {"code": "No active verification code found."}
+                    )
 
-        if user.email and user.email.strip().lower() == verified_email:
-            user.is_email_verified = True
-            update_fields.append("is_email_verified")
+                if _campus_email_is_taken(school_email, exclude_user_id=user.pk):
+                    raise serializers.ValidationError(
+                        {"school_email": [CAMPUS_EMAIL_CONFLICT_ERROR]}
+                    )
 
-        if campus:
-            user.campus = campus
-            user.is_email_verified = True
-            user.is_campus_user = True
-            user.is_verified = True
-            user.verification_type = "email"
-            user.verification_status = "approved"
-            update_fields.extend(
-                [
-                    "campus",
-                    "is_email_verified",
-                    "is_verified",
-                    "is_campus_user",
-                    "verification_type",
-                    "verification_status",
-                ]
-            )
+                verification.is_used = True
+                verification.save(update_fields=["is_used"])
 
-        if update_fields:
-            # Deduplicate while preserving order to keep update_fields valid.
-            deduped_fields = list(dict.fromkeys(update_fields))
-            user.save(update_fields=deduped_fields)
+                user.campus_email = school_email
+                update_fields = ["campus_email"]
 
-        return user
+                if user.email and user.email.strip().lower() == school_email:
+                    user.is_email_verified = True
+                    update_fields.append("is_email_verified")
+
+                if campus:
+                    user.campus = campus
+                    user.is_campus_user = True
+                    user.is_verified = True
+                    user.verification_type = "email"
+                    user.verification_status = "approved"
+                    update_fields.extend(
+                        [
+                            "campus",
+                            "is_campus_user",
+                            "is_verified",
+                            "verification_type",
+                            "verification_status",
+                        ]
+                    )
+
+                try:
+                    user.save(update_fields=list(dict.fromkeys(update_fields)))
+                except IntegrityError as exc:
+                    raise serializers.ValidationError(
+                        {"school_email": [CAMPUS_EMAIL_CONFLICT_ERROR]}
+                    ) from exc
+
+                return user
+        except serializers.ValidationError:
+            raise
+        except IntegrityError as exc:
+            raise serializers.ValidationError(
+                {"school_email": [CAMPUS_EMAIL_CONFLICT_ERROR]}
+            ) from exc
 
 
 class RequestPasswordResetSerializer(serializers.Serializer):
@@ -531,20 +583,15 @@ class RequestPasswordResetSerializer(serializers.Serializer):
             expires_at=expires_at,
         )
 
-        from_email = (
-            os.getenv("DEFAULT_FROM_EMAIL")
-            or os.getenv("EMAIL_HOST_USER")
-            or "no-reply@campusmatch.app"
-        )
-        send_mail(
-            subject="Your CampusMatch password reset code",
-            message=(
-                f"Your CampusMatch password reset code is: {code}\n\n"
-                "This code expires in 10 minutes."
-            ),
-            from_email=from_email,
-            recipient_list=[email],
-            fail_silently=False,
+        send_notification(
+            recipient=user,
+            notification_type="password_reset",
+            context={
+                "code": code,
+                "recipient_email": email,
+                "expiry_minutes": 10,
+            },
+            delivery_key=f"password_reset:{user.id}:{code}",
         )
 
         return {
@@ -833,6 +880,9 @@ class NotificationSerializer(serializers.ModelSerializer):
         fields = (
             "id",
             "notification_type",
+            "delivery_channels",
+            "is_sent_email",
+            "is_sent_push",
             "is_read",
             "created_at",
             "actor_id",
@@ -1096,6 +1146,7 @@ class MeSerializer(serializers.ModelSerializer):
         fields = (
             "id",
             "email",
+            "campus_email",
             "is_email_verified",
             "phone",
             "username",
@@ -1133,7 +1184,10 @@ class MeSerializer(serializers.ModelSerializer):
         now = timezone.now()
         is_active = bool(obj.subscription_ends_at and obj.subscription_ends_at > now)
         txn = (
-            PaymentTransaction.objects.filter(user=obj, status="success")
+            PaymentTransaction.objects.filter(
+                user=obj,
+                status=PaymentTransaction.STATUS_SUCCESS,
+            )
             .select_related("plan")
             .order_by("-verified_at")
             .first()

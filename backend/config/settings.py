@@ -27,16 +27,40 @@ ALLOWED_HOSTS = [
     if host.strip()
 ]
 
-# Email settings (used for school email verification codes)
+# Email settings
+# Provider defaults are selected by EMAIL_PROVIDER, but every value remains
+# overridable via environment variables so swapping providers stays simple.
+# Keep EMAIL_BACKEND on SMTP for real inbox delivery; console.EmailBackend is
+# only for temporary local debugging.
+EMAIL_PROVIDER = os.getenv("EMAIL_PROVIDER", "gmail").strip().lower()
+
+if EMAIL_PROVIDER == "sendgrid":
+    _EMAIL_DEFAULT_HOST = "smtp.sendgrid.net"
+    _EMAIL_DEFAULT_PORT = "587"
+    _EMAIL_DEFAULT_TLS = "true"
+    _EMAIL_DEFAULT_USER = "apikey"
+else:
+    # Default to Gmail SMTP.
+    _EMAIL_DEFAULT_HOST = "smtp.gmail.com"
+    _EMAIL_DEFAULT_PORT = "587"
+    _EMAIL_DEFAULT_TLS = "true"
+    _EMAIL_DEFAULT_USER = ""
+
 EMAIL_BACKEND = os.getenv(
-    "EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend"
+    "EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend"
 )
-EMAIL_HOST = os.getenv("EMAIL_HOST", "")
-EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
-EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST = os.getenv("EMAIL_HOST", _EMAIL_DEFAULT_HOST)
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", _EMAIL_DEFAULT_PORT))
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", _EMAIL_DEFAULT_TLS).lower() in (
+    "1",
+    "true",
+    "yes",
+)
+EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL", "false").lower() in ("1", "true", "yes")
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", _EMAIL_DEFAULT_USER)
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
-EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "true").lower() in ("1", "true", "yes")
-DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "no-reply@campusmatch.app")
+EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "20"))
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "noreply@campusmatch.com")
 
 GOOGLE_OAUTH_CLIENT_IDS = [
     client_id.strip()
@@ -90,7 +114,7 @@ ASGI_APPLICATION = "config.asgi.application"
 TEMPLATES = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": [],
+        "DIRS": [BASE_DIR / "templates"],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -245,10 +269,10 @@ REST_FRAMEWORK = {
             "THROTTLE_VERIFY_EMAIL_CONFIRM_IP", "80/hour"
         ),
         "password_reset_request_email": os.getenv(
-            "THROTTLE_PASSWORD_RESET_REQUEST_EMAIL", "6/hour"
+            "THROTTLE_PASSWORD_RESET_REQUEST_EMAIL", "120/hour"
         ),
         "password_reset_request_ip": os.getenv(
-            "THROTTLE_PASSWORD_RESET_REQUEST_IP", "20/hour"
+            "THROTTLE_PASSWORD_RESET_REQUEST_IP", "240/hour"
         ),
         "password_reset_verify_email": os.getenv(
             "THROTTLE_PASSWORD_RESET_VERIFY_EMAIL", "20/hour"
@@ -277,9 +301,49 @@ SIMPLE_JWT = {
 }
 
 
-DARAJA_ENVIRONMENT = os.getenv("DARAJA_ENVIRONMENT", "sandbox")
-DARAJA_CONSUMER_KEY = os.getenv("DARAJA_CONSUMER_KEY")
-DARAJA_CONSUMER_SECRET = os.getenv("DARAJA_CONSUMER_SECRET")
-DARAJA_BUSINESS_SHORT_CODE = os.getenv("DARAJA_BUSINESS_SHORT_CODE")
-DARAJA_PASSKEY = os.getenv("DARAJA_PASSKEY")
-DARAJA_CALLBACK_URL = os.getenv("DARAJA_CALLBACK_URL")
+INTASEND_PUBLISHABLE_KEY = os.getenv("INTASEND_PUBLISHABLE_KEY")
+INTASEND_SECRET_KEY = os.getenv("INTASEND_SECRET_KEY")
+INTASEND_TEST = os.getenv("INTASEND_TEST", "true").lower() in (
+    "1",
+    "true",
+    "yes",
+)
+INTASEND_CALLBACK_URL = os.getenv("INTASEND_CALLBACK_URL")
+
+
+# Logging (email/debug)
+LOG_LEVEL = os.getenv("LOG_LEVEL", "DEBUG" if DEBUG else "INFO").upper()
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "standard": {
+            "format": "%(asctime)s %(levelname)s [%(name)s] %(message)s",
+        }
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "stream": "ext://sys.stdout",
+            "formatter": "standard",
+        }
+    },
+    "loggers": {
+        "django.core.mail": {
+            "handlers": ["console"],
+            "level": "DEBUG" if DEBUG else "INFO",
+            "propagate": False,
+        },
+        "services.email_service": {
+            "handlers": ["console"],
+            "level": LOG_LEVEL,
+            "propagate": False,
+        },
+        "services.notification_service": {
+            "handlers": ["console"],
+            "level": LOG_LEVEL,
+            "propagate": False,
+        },
+    },
+}

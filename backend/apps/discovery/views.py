@@ -757,42 +757,10 @@ class LikeUserView(APIView):
                 match.save(update_fields=["is_active"])
             match_created = True
 
-            if reverse_like_exists:
-                for u in [user, target_user]:
-                    if u.notifications_enabled and u.expo_push_token:
-                        send_expo_push(
-                            token=u.expo_push_token,
-                            title="It's a match! 🎉",
-                            body=f"You matched with {target_user.profile.full_name if u == user else user.profile.full_name}. Start chatting now!",
-                            data={"type": "match", "match_id": str(match.id)},
-                        )
-
         _bump_discovery_cache_version(str(user.id))
         _bump_discovery_cache_version(str(target_user.id))
 
-        # Create in-app notifications
-        if match_created:
-            InAppNotification.objects.bulk_create(
-                [
-                    InAppNotification(
-                        recipient=user,
-                        actor=target_user,
-                        notification_type="new_match",
-                        metadata={"match_id": str(match.id)},
-                    ),
-                    InAppNotification(
-                        recipient=target_user,
-                        actor=user,
-                        notification_type="new_match",
-                        metadata={"match_id": str(match.id)},
-                    ),
-                ]
-            )
-        else:
-            InAppNotification.objects.create(
-                recipient=target_user, actor=user, notification_type="profile_like"
-            )
-
+        if not match_created:
             if (
                 target_user.notifications_enabled
                 and target_user.expo_push_token

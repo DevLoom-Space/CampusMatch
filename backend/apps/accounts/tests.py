@@ -1,8 +1,10 @@
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.management import call_command
+from django.db import IntegrityError
 from django.db.models import Q
 from django.test import override_settings
 from django.utils import timezone
@@ -15,7 +17,13 @@ from accounts.demo_seeding import (
 )
 from profiles.models import Profile
 from profiles.models import Photo
-from accounts.models import FeedbackSubmission, Notification, PasswordResetCode, UserBlock
+from accounts.models import (
+    FeedbackSubmission,
+    EmailVerificationCode,
+    Notification,
+    PasswordResetCode,
+    UserBlock,
+)
 from campuses.models import Campus
 from chat.models import Message, MessageRequest
 from matches.models import Match
@@ -191,7 +199,9 @@ class NotificationProfileLikeTests(APITestCase):
         response = self.client.delete("/api/auth/notifications/clear-all/")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(Notification.objects.filter(recipient=self.recipient).count(), 0)
+        self.assertEqual(
+            Notification.objects.filter(recipient=self.recipient).count(), 0
+        )
 
 
 @override_settings(
@@ -216,7 +226,8 @@ class PasswordResetFlowTests(APITestCase):
         self.assertEqual(response.data["email"], self.user.email)
         self.assertEqual(PasswordResetCode.objects.filter(user=self.user).count(), 1)
         self.assertEqual(len(mail.outbox), 1)
-        self.assertIn("password reset code", mail.outbox[0].subject.lower())
+        self.assertIn("reset", mail.outbox[0].subject.lower())
+        self.assertIn("campusmatch", mail.outbox[0].subject.lower())
 
     def test_password_reset_request_for_unknown_email_is_generic(self):
         response = self.client.post(
@@ -298,6 +309,138 @@ class PasswordResetFlowTests(APITestCase):
         self.assertIn("confirm_password", response.data)
 
 
+class CampusEmailVerificationTests(APITestCase):
+    def setUp(self):
+        self.campus = Campus.objects.create(
+            name="Kenya University",
+            short_code="KU",
+            domains=["students.ku.ac.ke", "ku.ac.ke"],
+            is_active=True,
+        )
+
+        self.current_user = User.objects.create_user(
+            email="personal.user@example.com",
+            password="password123",
+        )
+        Profile.objects.create(user=self.current_user, full_name="Personal User")
+
+        self.owner_user = User.objects.create_user(
+            email="owner@example.com",
+            password="password123",
+        )
+        Profile.objects.create(user=self.owner_user, full_name="Owner User")
+        self.owner_user.campus = self.campus
+        self.owner_user.campus_email = "6452.2024@students.ku.ac.ke"
+        self.owner_user.is_campus_user = True
+        self.owner_user.is_verified = True
+        self.owner_user.verification_type = "email"
+        self.owner_user.verification_status = "approved"
+        self.owner_user.save(
+            update_fields=[
+                "campus",
+                "campus_email",
+                "is_campus_user",
+                "is_verified",
+                "verification_type",
+                "verification_status",
+            ]
+        )
+
+        self.client.force_authenticate(user=self.current_user)
+
+    def test_request_rejects_existing_campus_email(self):
+        response = self.client.post(
+            "/api/auth/verify-email/",
+            {"school_email": "6452.2024@students.ku.ac.ke"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.data["school_email"][0],
+            "This campus email is already associated with another account.",
+        )
+
+    def test_confirm_rejects_campus_email_taken_after_code_request(self):
+        requested_email = "new.student@students.ku.ac.ke"
+
+        with patch(
+            "services.notification_service.send_verification_email",
+            return_value={"recipient_email": requested_email, "subject": "test"},
+        ):
+            request_response = self.client.post(
+                "/api/auth/verify-email/",
+                {"school_email": requested_email},
+                format="json",
+            )
+
+        self.assertEqual(request_response.status_code, 200)
+
+        code = (
+            EmailVerificationCode.objects.filter(
+                user=self.current_user,
+                school_email=requested_email,
+                is_used=False,
+            )
+            .order_by("-created_at")
+            .first()
+        )
+        self.assertIsNotNone(code)
+
+        conflicting_user = User.objects.create_user(
+            email="second-owner@example.com",
+            password="password123",
+        )
+        Profile.objects.create(user=conflicting_user, full_name="Second Owner")
+        conflicting_user.campus = self.campus
+        conflicting_user.campus_email = requested_email
+        conflicting_user.is_campus_user = True
+        conflicting_user.is_verified = True
+        conflicting_user.verification_type = "email"
+        conflicting_user.verification_status = "approved"
+        conflicting_user.save(
+            update_fields=[
+                "campus",
+                "campus_email",
+                "is_campus_user",
+                "is_verified",
+                "verification_type",
+                "verification_status",
+            ]
+        )
+
+        confirm_response = self.client.post(
+            "/api/auth/verify-email/confirm/",
+            {"school_email": requested_email, "code": code.code},
+            format="json",
+        )
+
+        self.assertEqual(confirm_response.status_code, 400)
+        self.assertEqual(
+            confirm_response.data["school_email"][0],
+            "This campus email is already associated with another account.",
+        )
+
+    def test_campus_email_unique_constraint_is_enforced(self):
+        shared_email = "unique.check@students.ku.ac.ke"
+
+        first = User.objects.create_user(
+            email="first@example.com",
+            password="password123",
+        )
+        first.campus_email = shared_email
+        first.save(update_fields=["campus_email"])
+
+        second = User.objects.create_user(
+            email="second@example.com",
+            password="password123",
+        )
+        second.campus_email = shared_email
+
+        with self.assertRaises(IntegrityError):
+            second.save(update_fields=["campus_email"])
+
+
 class ChangePasswordTests(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(
@@ -370,7 +513,9 @@ class PrivacyBlockTests(APITestCase):
         self.assertEqual(create_response.data["username"], "target.user")
         self.assertEqual(create_response.data["full_name"], "Target User")
         self.assertEqual(
-            UserBlock.objects.filter(blocker=self.user, blocked_user=self.target).count(),
+            UserBlock.objects.filter(
+                blocker=self.user, blocked_user=self.target
+            ).count(),
             1,
         )
 
@@ -384,7 +529,9 @@ class PrivacyBlockTests(APITestCase):
         )
         self.assertEqual(delete_response.status_code, 200)
         self.assertFalse(
-            UserBlock.objects.filter(blocker=self.user, blocked_user=self.target).exists()
+            UserBlock.objects.filter(
+                blocker=self.user, blocked_user=self.target
+            ).exists()
         )
 
     def test_user_cannot_block_self_or_duplicate_block(self):
@@ -467,7 +614,9 @@ class FeedbackSubmissionTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.data["message"], "Thanks! Your feedback has been sent.")
+        self.assertEqual(
+            response.data["message"], "Thanks! Your feedback has been sent."
+        )
         self.assertEqual(FeedbackSubmission.objects.filter(user=self.user).count(), 1)
         submission = FeedbackSubmission.objects.get(user=self.user)
         self.assertEqual(submission.category, "bug")
@@ -584,10 +733,14 @@ class SeedSocialDemoCommandTests(APITestCase):
             12,
         )
         self.assertFalse(
-            Notification.objects.filter(recipient=self.viewer, actor_id=prefixed_demo.id).exists()
+            Notification.objects.filter(
+                recipient=self.viewer, actor_id=prefixed_demo.id
+            ).exists()
         )
         self.assertTrue(
-            Notification.objects.filter(recipient=self.viewer, actor__is_demo_seed=True).exists()
+            Notification.objects.filter(
+                recipient=self.viewer, actor__is_demo_seed=True
+            ).exists()
         )
 
     def test_refresh_demo_seeds_posts_stories_matches_messages_and_requests(self):

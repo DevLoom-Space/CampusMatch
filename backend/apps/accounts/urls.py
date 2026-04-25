@@ -12,6 +12,8 @@ from .views import ListNotificationsView
 from .views import MarkNotificationsReadView
 from .views import DeleteNotificationView
 from .views import ClearAllNotificationsView
+from .views import NotificationUnreadCountView
+from .views import MarkSingleNotificationReadView
 from .views import RequestPasswordResetView
 from .views import VerifyPasswordResetCodeView
 from .views import ChangePasswordView
@@ -68,9 +70,19 @@ urlpatterns = [
     path("incognito/toggle/", ToggleIncognitoView.as_view(), name="toggle_incognito"),
     path("notifications/", ListNotificationsView.as_view(), name="list_notifications"),
     path(
+        "notifications/unread-count/",
+        NotificationUnreadCountView.as_view(),
+        name="notification_unread_count",
+    ),
+    path(
         "notifications/mark-read/",
         MarkNotificationsReadView.as_view(),
         name="mark_notifications_read",
+    ),
+    path(
+        "notifications/<uuid:notification_id>/mark-read/",
+        MarkSingleNotificationReadView.as_view(),
+        name="mark_single_notification_read",
     ),
     path(
         "notifications/clear-all/",

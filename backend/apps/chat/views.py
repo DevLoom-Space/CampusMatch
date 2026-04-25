@@ -39,6 +39,7 @@ from .serializers import (
 )
 from accounts.models import Notification
 from accounts.services.expo_push import send_expo_push
+from services import create_message_notification
 from .presence import is_user_online
 
 logger = logging.getLogger(__name__)
@@ -195,31 +196,14 @@ def _send_chat_message(
         }.get(message.message_type, "Sent you a message"),
     )
 
-    _create_notification(
+    create_message_notification(
         recipient=recipient,
         actor=sender,
-        notification_type="message",
-        metadata={
-            "match_id": str(match.id),
-            "message_id": str(message.id),
-            "preview": preview,
-            **({"story_id": str(story.id)} if story is not None else {}),
-        },
+        match_id=str(match.id),
+        message_id=str(message.id),
+        preview=preview,
+        story_id=(str(story.id) if story is not None else None),
     )
-
-    if getattr(recipient, "notifications_enabled", False) and getattr(
-        recipient, "expo_push_token", None
-    ):
-        send_expo_push(
-            token=recipient.expo_push_token,
-            title="New message",
-            body=preview,
-            data={
-                "type": "message",
-                "match_id": str(match.id),
-                **({"story_id": str(story.id)} if story is not None else {}),
-            },
-        )
 
     serialized_message = MessageSerializer(message, context={"request": request}).data
     _broadcast_chat_event(

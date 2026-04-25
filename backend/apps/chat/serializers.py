@@ -14,6 +14,7 @@ class MessageSerializer(serializers.ModelSerializer):
     file = serializers.SerializerMethodField()
     file_url = serializers.SerializerMethodField()
     sender_id = serializers.SerializerMethodField()
+    match = serializers.SerializerMethodField()
     is_read = serializers.SerializerMethodField()
     is_mine = serializers.SerializerMethodField()
     reply_to = serializers.SerializerMethodField()
@@ -53,6 +54,9 @@ class MessageSerializer(serializers.ModelSerializer):
 
     def get_sender_id(self, obj):
         return str(obj.sender_id)
+
+    def get_match(self, obj):
+        return str(obj.match_id)
 
     def _resolve_absolute_file_url(self, obj):
         raw = (obj.file_url or "").strip()
@@ -203,6 +207,7 @@ class MessageRequestSerializer(serializers.ModelSerializer):
     file_url = serializers.SerializerMethodField()
     sender_id = serializers.SerializerMethodField()
     recipient_id = serializers.SerializerMethodField()
+    match = serializers.SerializerMethodField()
     sender_name = serializers.SerializerMethodField()
     sender_primary_photo = serializers.SerializerMethodField()
     recipient_name = serializers.SerializerMethodField()
@@ -236,6 +241,9 @@ class MessageRequestSerializer(serializers.ModelSerializer):
 
     def get_sender_id(self, obj):
         return str(obj.sender_id)
+
+    def get_match(self, obj):
+        return str(obj.match_id) if obj.match_id else None
 
     def _resolve_absolute_file_url(self, obj):
         raw = (obj.file_url or "").strip()
@@ -320,6 +328,7 @@ class MessageRequestSerializer(serializers.ModelSerializer):
 
 class MessageReactionSerializer(serializers.ModelSerializer):
     user_id = serializers.SerializerMethodField()
+    message = serializers.SerializerMethodField()
 
     class Meta:
         model = MessageReaction
@@ -328,6 +337,9 @@ class MessageReactionSerializer(serializers.ModelSerializer):
 
     def get_user_id(self, obj):
         return str(obj.user_id)
+
+    def get_message(self, obj):
+        return str(obj.message_id)
 
 
 class SetMessageReactionSerializer(serializers.Serializer):

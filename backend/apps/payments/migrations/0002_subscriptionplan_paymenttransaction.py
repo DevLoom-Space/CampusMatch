@@ -46,7 +46,7 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("tx_ref", models.CharField(max_length=100, unique=True)),
-                ("provider", models.CharField(default="daraja", max_length=30)),
+                ("provider", models.CharField(default="intasend", max_length=30)),
                 ("amount", models.PositiveIntegerField()),
                 ("currency", models.CharField(default="KES", max_length=10)),
                 (

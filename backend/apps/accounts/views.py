@@ -141,6 +141,7 @@ class ConfirmSchoolEmailCodeView(generics.GenericAPIView):
             {
                 "message": "Verified successfully.",
                 "campus": user.campus.short_code if user.campus else None,
+                "campus_email": user.campus_email,
                 "is_email_verified": user.is_email_verified,
                 "is_verified": user.is_verified,
             },
@@ -468,3 +469,37 @@ class ClearAllNotificationsView(APIView):
     def delete(self, request):
         deleted_count, _ = Notification.objects.filter(recipient=request.user).delete()
         return Response({"deleted_count": deleted_count}, status=status.HTTP_200_OK)
+
+
+class NotificationUnreadCountView(APIView):
+    """GET /api/accounts/notifications/unread-count/ — Get unread notification count badge."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from services import get_unread_count
+
+        unread_count = get_unread_count(request.user)
+        return Response({"unread_count": unread_count}, status=status.HTTP_200_OK)
+
+
+class MarkSingleNotificationReadView(APIView):
+    """POST /api/accounts/notifications/<id>/mark-read/ — Mark single notification as read."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, notification_id):
+        from services import mark_notification_read
+
+        notification = get_object_or_404(
+            Notification, id=notification_id, recipient=request.user
+        )
+        mark_notification_read(notification)
+        return Response(
+            {
+                "marked_read": True,
+                "notification_id": str(notification.id),
+                "is_read": notification.is_read,
+            },
+            status=status.HTTP_200_OK,
+        )

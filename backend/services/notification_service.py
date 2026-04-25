@@ -1,0 +1,509 @@
+"""Unified notification delivery service (in-app, push, email)."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
+from django.db import transaction
+
+from accounts.services.expo_push import send_expo_push
+from .email_service import (
+    send_notification_email,
+    send_password_reset_email,
+    send_verification_email,
+)
+
+logger = logging.getLogger(__name__)
+
+
+DEFAULT_EVENT_CHANNELS: dict[str, list[str]] = {
+    "message": ["in_app", "push"],
+    "new_match": ["in_app", "push", "email"],
+    "account_verification": ["email"],
+    "password_reset": ["email"],
+}
+
+
+def _build_channels(
+    notification_type: str,
+    delivery_channels: list[str] | tuple[str, ...] | None,
+) -> list[str]:
+    from accounts.models import Notification
+
+    if delivery_channels is None:
+        channels = DEFAULT_EVENT_CHANNELS.get(
+            notification_type, [Notification.CHANNEL_IN_APP]
+        )
+    else:
+        channels = list(delivery_channels)
+
+    normalized: list[str] = []
+    for channel in channels:
+        value = str(channel or "").strip().lower()
+        if (
+            value
+            and value in Notification.DELIVERY_CHANNELS
+            and value not in normalized
+        ):
+            normalized.append(value)
+
+    if not normalized and notification_type not in (
+        "account_verification",
+        "password_reset",
+    ):
+        normalized = [Notification.CHANNEL_IN_APP]
+
+    return normalized
+
+
+def _resolve_delivery_key(
+    notification_type: str,
+    context: dict[str, Any],
+    delivery_key: str | None,
+) -> str:
+    if delivery_key:
+        return str(delivery_key).strip()
+
+    message_id = str(context.get("message_id") or "").strip()
+    if notification_type == "message" and message_id:
+        return f"message:{message_id}"
+
+    match_id = str(context.get("match_id") or "").strip()
+    actor_id = str(context.get("actor_id") or "").strip()
+    if notification_type == "new_match" and match_id and actor_id:
+        return f"match:{match_id}:{actor_id}"
+
+    return ""
+
+
+def _safe_error_text(exc: Exception, max_len: int = 250) -> str:
+    text = str(exc or "").strip()
+    return text[:max_len]
+
+
+def _broadcast_notification_to_user(notification):
+    try:
+        channel_layer = get_channel_layer()
+        if not channel_layer:
+            return
+
+        user_group_name = f"notifications_{notification.recipient_id}"
+        notification_data = _serialize_notification_for_ws(notification)
+
+        async_to_sync(channel_layer.group_send)(
+            user_group_name,
+            {
+                "type": "notification_message",
+                "notification": notification_data,
+            },
+        )
+    except Exception as exc:
+        logger.warning(
+            "Failed to broadcast notification via WebSocket notification_id=%s error=%s",
+            getattr(notification, "id", None),
+            exc,
+        )
+
+
+def _broadcast_notification_read_status(notification):
+    try:
+        channel_layer = get_channel_layer()
+        if not channel_layer:
+            return
+
+        user_group_name = f"notifications_{notification.recipient_id}"
+        async_to_sync(channel_layer.group_send)(
+            user_group_name,
+            {
+                "type": "notification_read",
+                "notification_id": str(notification.id),
+                "is_read": True,
+            },
+        )
+    except Exception as exc:
+        logger.warning(
+            "Failed to broadcast read status notification_id=%s error=%s",
+            getattr(notification, "id", None),
+            exc,
+        )
+
+
+def _serialize_notification_for_ws(notification):
+    from accounts.serializers import NotificationSerializer
+
+    return NotificationSerializer(notification).data
+
+
+def _send_push_for_event(recipient, notification_type: str, context: dict[str, Any]):
+    token = str(getattr(recipient, "expo_push_token", "") or "").strip()
+    if not getattr(recipient, "notifications_enabled", False) or not token:
+        return {
+            "ok": False,
+            "attempts": 0,
+            "error": "push_disabled_or_missing_token",
+        }
+
+    title = "CampusMatch"
+    body = "You have a new notification"
+    data: dict[str, Any] = {
+        "type": notification_type,
+    }
+
+    if notification_type == "message":
+        title = "New message"
+        body = str(context.get("preview") or "Sent you a message")
+        match_id = str(context.get("match_id") or "").strip()
+        if match_id:
+            data["match_id"] = match_id
+        story_id = str(context.get("story_id") or "").strip()
+        if story_id:
+            data["story_id"] = story_id
+
+    elif notification_type == "new_match":
+        actor_name = str(context.get("actor_name") or "Someone").strip() or "Someone"
+        title = "It is a match!"
+        body = f"You matched with {actor_name}. Start chatting now!"
+        match_id = str(context.get("match_id") or "").strip()
+        if match_id:
+            data["match_id"] = match_id
+        data["type"] = "new_match"
+
+    attempts = 0
+    last_error = ""
+    for _ in range(2):
+        attempts += 1
+        result = send_expo_push(
+            token=token,
+            title=title,
+            body=body,
+            data=data,
+        )
+        if result.get("ok"):
+            return {
+                "ok": True,
+                "attempts": attempts,
+                "error": "",
+            }
+        last_error = str(result.get("error") or "push_failed")
+
+    return {
+        "ok": False,
+        "attempts": attempts,
+        "error": last_error,
+    }
+
+
+def _send_email_for_event(
+    recipient,
+    notification_type: str,
+    context: dict[str, Any],
+    actor=None,
+):
+    attempts = 0
+    last_error = ""
+
+    for _ in range(2):
+        attempts += 1
+        try:
+            if notification_type == "new_match":
+                actor_name = (
+                    str(context.get("actor_name") or "Someone").strip() or "Someone"
+                )
+                send_notification_email(
+                    recipient,
+                    subject="You have a new CampusMatch match",
+                    heading="New match",
+                    message=f"You matched with {actor_name}. Open CampusMatch to start chatting.",
+                )
+                return {"ok": True, "attempts": attempts, "error": ""}
+
+            if notification_type == "account_verification":
+                code = str(context.get("code") or "").strip()
+                recipient_email = (
+                    str(context.get("recipient_email") or "").strip() or None
+                )
+                logger.info(
+                    "Sending account_verification email to recipient_id=%s email=%s code_length=%s",
+                    recipient.id,
+                    recipient_email,
+                    len(code) if code else 0,
+                )
+                send_verification_email(
+                    recipient,
+                    code,
+                    recipient_email=recipient_email,
+                    expiry_minutes=int(context.get("expiry_minutes") or 10),
+                )
+                logger.info(
+                    "Successfully sent account_verification email to recipient_id=%s email=%s",
+                    recipient.id,
+                    recipient_email,
+                )
+                return {"ok": True, "attempts": attempts, "error": ""}
+
+            if notification_type == "password_reset":
+                code = str(context.get("code") or "").strip()
+                recipient_email = (
+                    str(context.get("recipient_email") or "").strip() or None
+                )
+                send_password_reset_email(
+                    recipient,
+                    code,
+                    recipient_email=recipient_email,
+                    expiry_minutes=int(context.get("expiry_minutes") or 10),
+                )
+                return {"ok": True, "attempts": attempts, "error": ""}
+
+            return {
+                "ok": False,
+                "attempts": attempts,
+                "error": "unsupported_email_notification_type",
+            }
+        except Exception as exc:
+            last_error = _safe_error_text(exc)
+
+    return {
+        "ok": False,
+        "attempts": attempts,
+        "error": last_error or "email_failed",
+    }
+
+
+def send_notification(
+    *,
+    recipient,
+    notification_type: str,
+    context: dict[str, Any] | None = None,
+    actor=None,
+    delivery_channels: list[str] | tuple[str, ...] | None = None,
+    delivery_key: str | None = None,
+):
+    """
+    Unified sender for in-app, push, and email notifications.
+
+    Returns:
+        dict with notification (or None), channels, and delivery results.
+    """
+    from accounts.models import Notification
+
+    context = dict(context or {})
+    channels = _build_channels(notification_type, delivery_channels)
+    resolved_delivery_key = _resolve_delivery_key(
+        notification_type, context, delivery_key
+    )
+
+    should_create_in_app = Notification.CHANNEL_IN_APP in channels
+    notification = None
+
+    if should_create_in_app:
+        with transaction.atomic():
+            if resolved_delivery_key:
+                notification = (
+                    Notification.objects.select_for_update()
+                    .filter(recipient=recipient, delivery_key=resolved_delivery_key)
+                    .first()
+                )
+
+            if notification is None:
+                notification = Notification.objects.create(
+                    recipient=recipient,
+                    actor=actor,
+                    notification_type=notification_type,
+                    metadata=context,
+                    delivery_channels=channels,
+                    delivery_key=resolved_delivery_key,
+                )
+                _broadcast_notification_to_user(notification)
+            else:
+                logger.info(
+                    "Skipped duplicate in-app notification recipient=%s type=%s key=%s",
+                    recipient.id,
+                    notification_type,
+                    resolved_delivery_key,
+                )
+
+    push_result = {"ok": False, "attempts": 0, "error": "skipped"}
+    if "push" in channels:
+        push_result = _send_push_for_event(recipient, notification_type, context)
+
+    email_result = {"ok": False, "attempts": 0, "error": "skipped"}
+    if "email" in channels:
+        email_result = _send_email_for_event(
+            recipient,
+            notification_type,
+            context,
+            actor=actor,
+        )
+
+    if notification is not None:
+        update_fields: list[str] = []
+        if "push" in channels:
+            notification.is_sent_push = bool(push_result.get("ok"))
+            notification.push_attempts = int(push_result.get("attempts") or 0)
+            notification.last_push_error = str(push_result.get("error") or "")
+            update_fields.extend(["is_sent_push", "push_attempts", "last_push_error"])
+
+        if "email" in channels:
+            notification.is_sent_email = bool(email_result.get("ok"))
+            notification.email_attempts = int(email_result.get("attempts") or 0)
+            notification.last_email_error = str(email_result.get("error") or "")
+            update_fields.extend(
+                ["is_sent_email", "email_attempts", "last_email_error"]
+            )
+
+        if update_fields:
+            notification.save(update_fields=update_fields)
+
+    logger.info(
+        "Unified notification delivery recipient=%s type=%s channels=%s in_app=%s push_ok=%s email_ok=%s",
+        recipient.id,
+        notification_type,
+        channels,
+        bool(notification),
+        bool(push_result.get("ok")),
+        bool(email_result.get("ok")),
+    )
+
+    return {
+        "notification": notification,
+        "channels": channels,
+        "push": push_result,
+        "email": email_result,
+    }
+
+
+def create_notification(
+    *,
+    recipient,
+    actor=None,
+    notification_type: str,
+    metadata: dict | None = None,
+):
+    """Create an in-app notification only (legacy-compatible helper)."""
+    result = send_notification(
+        recipient=recipient,
+        actor=actor,
+        notification_type=notification_type,
+        context=metadata or {},
+        delivery_channels=["in_app"],
+    )
+    return result["notification"]
+
+
+def mark_notification_read(notification):
+    if not notification.is_read:
+        notification.is_read = True
+        notification.save(update_fields=["is_read"])
+        _broadcast_notification_read_status(notification)
+    return notification
+
+
+def get_unread_count(user):
+    from accounts.models import Notification
+
+    return Notification.objects.filter(recipient=user, is_read=False).count()
+
+
+def get_unread_notifications(user, limit: int = 50):
+    from accounts.models import Notification
+
+    return (
+        Notification.objects.filter(recipient=user)
+        .select_related("actor", "actor__profile")
+        .order_by("-created_at")[:limit]
+    )
+
+
+def create_message_notification(
+    *,
+    recipient,
+    actor,
+    match_id: str,
+    message_id: str,
+    preview: str,
+    story_id: str | None = None,
+):
+    metadata = {
+        "match_id": match_id,
+        "message_id": message_id,
+        "preview": preview,
+    }
+    if story_id:
+        metadata["story_id"] = story_id
+
+    result = send_notification(
+        recipient=recipient,
+        actor=actor,
+        notification_type="message",
+        context=metadata,
+        delivery_key=f"message:{message_id}",
+    )
+    return result["notification"]
+
+
+def create_like_notification(*, recipient, actor, like_type: str, target_id: str):
+    type_map = {
+        "profile": "profile_like",
+        "post": "post_like",
+        "comment": "comment_like",
+        "story": "story_liked",
+    }
+
+    notification_type = type_map.get(like_type, "profile_like")
+    metadata = {f"{like_type}_id": target_id}
+
+    return create_notification(
+        recipient=recipient,
+        actor=actor,
+        notification_type=notification_type,
+        metadata=metadata,
+    )
+
+
+def create_match_notification(*, recipient, actor, match_id: str | None = None):
+    metadata = {
+        "actor_id": str(actor.id),
+        "actor_name": getattr(getattr(actor, "profile", None), "full_name", "")
+        or getattr(actor, "username", "Someone"),
+    }
+    if match_id:
+        metadata["match_id"] = str(match_id)
+
+    dedupe_key = ""
+    if match_id:
+        dedupe_key = f"match:{match_id}:{actor.id}"
+
+    result = send_notification(
+        recipient=recipient,
+        actor=actor,
+        notification_type="new_match",
+        context=metadata,
+        delivery_key=dedupe_key,
+    )
+    return result["notification"]
+
+
+def create_follow_notification(*, recipient, actor):
+    return create_notification(
+        recipient=recipient,
+        actor=actor,
+        notification_type="started_following",
+        metadata={"follower_id": str(actor.id)},
+    )
+
+
+def create_system_notification(
+    *, recipient, title: str, message: str, notification_type: str = "system_alert"
+):
+    return create_notification(
+        recipient=recipient,
+        actor=None,
+        notification_type=notification_type,
+        metadata={
+            "title": title,
+            "message": message,
+        },
+    )

@@ -80,6 +80,7 @@ class User(AbstractBaseUser, PermissionsMixin):
         blank=True,
         related_name="students",
     )
+    campus_email = models.EmailField(unique=True, null=True, blank=True)
 
     created_at = models.DateTimeField(default=timezone.now)
 
@@ -142,6 +143,11 @@ class User(AbstractBaseUser, PermissionsMixin):
     def __str__(self):
         return self.username or self.email or self.phone or str(self.id)
 
+    def save(self, *args, **kwargs):
+        if self.campus_email:
+            self.campus_email = self.campus_email.strip().lower() or None
+        super().save(*args, **kwargs)
+
 
 class EmailVerificationCode(models.Model):
     user = models.ForeignKey(
@@ -186,6 +192,16 @@ class PasswordResetCode(models.Model):
 
 
 class Notification(models.Model):
+    CHANNEL_IN_APP = "in_app"
+    CHANNEL_PUSH = "push"
+    CHANNEL_EMAIL = "email"
+
+    DELIVERY_CHANNELS = [
+        CHANNEL_IN_APP,
+        CHANNEL_PUSH,
+        CHANNEL_EMAIL,
+    ]
+
     NOTIFICATION_TYPES = [
         ("new_match", "New Match"),
         ("message", "Message"),
@@ -216,6 +232,14 @@ class Notification(models.Model):
         related_name="sent_notifications",
     )
     notification_type = models.CharField(max_length=20, choices=NOTIFICATION_TYPES)
+    delivery_channels = models.JSONField(default=list, blank=True)
+    is_sent_email = models.BooleanField(default=False)
+    is_sent_push = models.BooleanField(default=False)
+    delivery_key = models.CharField(max_length=120, blank=True, default="")
+    email_attempts = models.PositiveSmallIntegerField(default=0)
+    push_attempts = models.PositiveSmallIntegerField(default=0)
+    last_email_error = models.CharField(max_length=255, blank=True, default="")
+    last_push_error = models.CharField(max_length=255, blank=True, default="")
     metadata = models.JSONField(default=dict, blank=True)
     is_read = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -230,6 +254,10 @@ class Notification(models.Model):
             models.Index(
                 fields=["recipient", "is_read", "-created_at"],
                 name="notif_recip_read_created_idx",
+            ),
+            models.Index(
+                fields=["recipient", "delivery_key"],
+                name="notif_recip_delivery_idx",
             ),
         ]
 

@@ -1,0 +1,11 @@
+Hey {{ display_name }},
+
+Use this code to verify your CampusMatch email:
+
+{{ code }}
+
+This code expires in {{ expiry_minutes }} minutes.
+
+If you did not request this code, you can safely ignore this email.
+
+CampusMatch

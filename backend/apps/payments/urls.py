@@ -2,7 +2,7 @@ from django.urls import path
 from .views import (
     PurchaseBoostView,
     InitiateSubscriptionPaymentView,
-    DarajaStkCallbackView,
+    IntaSendWebhookView,
 )
 
 urlpatterns = [
@@ -14,7 +14,7 @@ urlpatterns = [
     ),
     path(
         "mpesa/stk/callback/",
-        DarajaStkCallbackView.as_view(),
+        IntaSendWebhookView.as_view(),
         name="mpesa_stk_callback",
     ),
 ]

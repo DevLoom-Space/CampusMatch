@@ -19,6 +19,8 @@ class CommentSerializer(serializers.ModelSerializer):
     author_id = serializers.CharField(source="author.id", read_only=True)
     author_name = serializers.SerializerMethodField()
     author_photo = serializers.SerializerMethodField()
+    author_is_verified = serializers.SerializerMethodField()
+    author_is_premium = serializers.SerializerMethodField()
     likes_count = serializers.SerializerMethodField()
     is_liked = serializers.SerializerMethodField()
 
@@ -29,6 +31,8 @@ class CommentSerializer(serializers.ModelSerializer):
             "author_id",
             "author_name",
             "author_photo",
+            "author_is_verified",
+            "author_is_premium",
             "text",
             "created_at",
             "likes_count",
@@ -43,6 +47,12 @@ class CommentSerializer(serializers.ModelSerializer):
 
     def get_author_photo(self, obj):
         return get_primary_photo_url(getattr(obj.author, "profile", None))
+
+    def get_author_is_verified(self, obj):
+        return bool(getattr(obj.author, "is_verified", False))
+
+    def get_author_is_premium(self, obj):
+        return bool(getattr(obj.author, "is_premium", False))
 
     def get_likes_count(self, obj):
         return obj.likes.count()

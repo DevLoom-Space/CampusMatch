@@ -2,11 +2,16 @@
   "typescript.tsdk": "campusmatch-mobile/node_modules/typescript/lib",
   "typescript.enablePromptUseWorkspaceTsdk": true,
   "typescript.tsserver.experimental.enableProjectDiagnostics": false,
+  "python.analysis.extraPaths": [
+    "backend",
+    "backend/apps"
+  ],
   "typescript.tsserver.watchOptions": {
     "excludeDirectories": [
       "**/node_modules",
       "**/android/build",
       "**/android/app/build"
     ]
-  }
+  },
+  "python-envs.defaultEnvManager": "ms-python.python:system"
 }
