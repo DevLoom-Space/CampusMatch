@@ -1,15 +1,16 @@
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.utils import timezone
-from rest_framework.test import APITestCase
+from rest_framework.test import APITestCase, APIRequestFactory
 
 from campuses.models import Campus
 from discovery.models import DailySwipe, Follow
 from matches.models import Match
 from accounts.models import Notification, UserBlock
 from profiles.models import Profile, Photo
-
+from discovery.serializers import PublicProfileSerializer
 
 User = get_user_model()
 
@@ -413,7 +414,9 @@ class DiscoveryEligibilityTests(APITestCase):
             result_ids.index(str(verified_other_campus_user.id)),
         )
 
-    def test_related_campus_users_rank_ahead_of_unrelated_campuses_for_home_context(self):
+    def test_related_campus_users_rank_ahead_of_unrelated_campuses_for_home_context(
+        self,
+    ):
         social_anchor = User.objects.create_user(
             email="anchor@example.com",
             password="password123",
@@ -448,3 +451,169 @@ class DiscoveryEligibilityTests(APITestCase):
             result_ids.index(str(related_campus_user.id)),
             result_ids.index(str(unrelated_campus_user.id)),
         )
+
+
+# Additional tests from test_mutuals.py to ensure mutuals serializer behavior
+from django.contrib.auth import get_user_model
+from rest_framework.test import APIRequestFactory
+from profiles.models import Profile
+from .serializers import PublicProfileSerializer
+from .models import Follow
+
+
+class MutualsSerializerTest(APITestCase):
+    def test_mutuals_count_and_list(self):
+        User = get_user_model()
+        viewer = User.objects.create_user(
+            username="viewer", email="viewer@example.com", password="pass"
+        )
+        target = User.objects.create_user(
+            username="target", email="target@example.com", password="pass"
+        )
+        mutual = User.objects.create_user(
+            username="mutual", email="mutual@example.com", password="pass"
+        )
+
+        # create profiles
+        Profile.objects.create(user=viewer)
+        Profile.objects.create(user=target)
+        Profile.objects.create(user=mutual)
+
+        # viewer follows mutual, mutual follows target -> mutual connection for target
+        Follow.objects.create(follower=viewer, following=mutual)
+        Follow.objects.create(follower=mutual, following=target)
+
+        factory = APIRequestFactory()
+        request = factory.get("/")
+        request.user = viewer
+
+        profile = target.profile
+        serializer = PublicProfileSerializer(profile, context={"request": request})
+
+        self.assertEqual(serializer.get_mutual_count(profile), 1)
+        mutuals = serializer.get_mutuals(profile)
+        self.assertEqual(len(mutuals), 1)
+        self.assertEqual(mutuals[0]["username"], "mutual")
+
+
+class GetFollowersKnownFilterTest(APITestCase):
+    """Test the ?known=1 filter for /discovery/followers/ endpoint."""
+
+    def setUp(self):
+        self.viewer = User.objects.create_user(
+            username="viewer", email="viewer@example.com", password="pass"
+        )
+        self.target = User.objects.create_user(
+            username="target", email="target@example.com", password="pass"
+        )
+        self.known_follower = User.objects.create_user(
+            username="known_follower", email="known@example.com", password="pass"
+        )
+        self.unknown_follower = User.objects.create_user(
+            username="unknown_follower", email="unknown@example.com", password="pass"
+        )
+
+        # Create profiles
+        Profile.objects.create(user=self.viewer)
+        Profile.objects.create(user=self.target)
+        Profile.objects.create(user=self.known_follower)
+        Profile.objects.create(user=self.unknown_follower)
+
+        # Setup follows: viewer follows known_follower (but not unknown_follower)
+        Follow.objects.create(follower=self.viewer, following=self.known_follower)
+
+        # Both followers follow target
+        Follow.objects.create(follower=self.known_follower, following=self.target)
+        Follow.objects.create(follower=self.unknown_follower, following=self.target)
+
+    def test_get_followers_without_known_filter_returns_all(self):
+        """Without ?known=1, should return all followers."""
+        self.client.force_authenticate(self.viewer)
+        response = self.client.get(f"/api/discovery/followers/{self.target.id}/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 2)
+        follower_ids = {item["user_id"] for item in response.data["results"]}
+        self.assertIn(str(self.known_follower.id), follower_ids)
+        self.assertIn(str(self.unknown_follower.id), follower_ids)
+
+    def test_get_followers_with_known_filter_returns_only_known(self):
+        """With ?known=1, should return only followers the viewer already follows."""
+        self.client.force_authenticate(self.viewer)
+        response = self.client.get(
+            f"/api/discovery/followers/{self.target.id}/?known=1"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(
+            response.data["results"][0]["user_id"], str(self.known_follower.id)
+        )
+
+    def test_get_followers_with_known_true_string(self):
+        """?known=true should also work."""
+        self.client.force_authenticate(self.viewer)
+        response = self.client.get(
+            f"/api/discovery/followers/{self.target.id}/?known=true"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(
+            response.data["results"][0]["user_id"], str(self.known_follower.id)
+        )
+
+    def test_get_followers_with_known_yes_string(self):
+        """?known=yes should also work."""
+        self.client.force_authenticate(self.viewer)
+        response = self.client.get(
+            f"/api/discovery/followers/{self.target.id}/?known=yes"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(
+            response.data["results"][0]["user_id"], str(self.known_follower.id)
+        )
+
+
+class FollowMutualsCacheInvalidationTest(APITestCase):
+    def setUp(self):
+        self.actor = User.objects.create_user(
+            username="actor", email="actor@example.com", password="pass"
+        )
+        self.target = User.objects.create_user(
+            username="target-cache", email="target-cache@example.com", password="pass"
+        )
+        self.related_viewer = User.objects.create_user(
+            username="related-viewer",
+            email="related-viewer@example.com",
+            password="pass",
+        )
+
+        Profile.objects.create(user=self.actor)
+        Profile.objects.create(user=self.target)
+        Profile.objects.create(user=self.related_viewer)
+
+        Follow.objects.create(follower=self.related_viewer, following=self.actor)
+
+    def test_follow_invalidates_related_viewer_mutuals_cache_version(self):
+        cache_key = f"mutuals:v:{self.related_viewer.id}"
+        cache.set(cache_key, 5, None)
+
+        self.client.force_authenticate(self.actor)
+        response = self.client.post(f"/api/discovery/follow/{self.target.id}/")
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(cache.get(cache_key), 6)
+
+    def test_unfollow_invalidates_related_viewer_mutuals_cache_version(self):
+        Follow.objects.create(follower=self.actor, following=self.target)
+        cache_key = f"mutuals:v:{self.related_viewer.id}"
+        cache.set(cache_key, 10, None)
+
+        self.client.force_authenticate(self.actor)
+        response = self.client.post(f"/api/discovery/unfollow/{self.target.id}/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(cache.get(cache_key), 11)

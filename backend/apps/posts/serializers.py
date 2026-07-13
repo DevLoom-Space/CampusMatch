@@ -4,8 +4,9 @@ from rest_framework import serializers
 from discovery.models import Follow
 from profiles.media import get_primary_photo_url
 
-from .models import Comment, CommentLike, Post, PostLike, PostPhoto
+from utils.serializer_helpers import annotated_count, is_related_for_user
 
+from .models import Comment, CommentLike, Post, PostLike, PostPhoto
 
 REACTION_ORDER = [
     PostLike.REACTION_LOVE,
@@ -19,8 +20,12 @@ class CommentSerializer(serializers.ModelSerializer):
     author_id = serializers.CharField(source="author.id", read_only=True)
     author_name = serializers.SerializerMethodField()
     author_photo = serializers.SerializerMethodField()
-    author_is_verified = serializers.SerializerMethodField()
-    author_is_premium = serializers.SerializerMethodField()
+    author_is_verified = serializers.BooleanField(
+        source="author.is_verified", read_only=True, default=False
+    )
+    author_is_premium = serializers.BooleanField(
+        source="author.is_premium", read_only=True, default=False
+    )
     likes_count = serializers.SerializerMethodField()
     is_liked = serializers.SerializerMethodField()
 
@@ -48,20 +53,15 @@ class CommentSerializer(serializers.ModelSerializer):
     def get_author_photo(self, obj):
         return get_primary_photo_url(getattr(obj.author, "profile", None))
 
-    def get_author_is_verified(self, obj):
-        return bool(getattr(obj.author, "is_verified", False))
-
-    def get_author_is_premium(self, obj):
-        return bool(getattr(obj.author, "is_premium", False))
-
     def get_likes_count(self, obj):
-        return obj.likes.count()
+        # Prefer annotated 'likes_count' if present to avoid N+1 queries
+        return annotated_count(obj, "likes_count", related_name="likes")
 
     def get_is_liked(self, obj):
-        request = self.context.get("request")
-        if request and request.user.is_authenticated:
-            return obj.likes.filter(user=request.user).exists()
-        return False
+        # Use context-aware helper which prefers context caches or annotations
+        return is_related_for_user(
+            obj, self.context, relation_name="likes", cache_key="_liked_comment_ids"
+        )
 
 
 class PostPhotoSerializer(serializers.ModelSerializer):
@@ -80,8 +80,12 @@ class PostDetailSerializer(serializers.ModelSerializer):
     author_id = serializers.CharField(source="author.id", read_only=True)
     author_name = serializers.SerializerMethodField()
     author_photo = serializers.SerializerMethodField()
-    author_is_verified = serializers.SerializerMethodField()
-    author_is_premium = serializers.SerializerMethodField()
+    author_is_verified = serializers.BooleanField(
+        source="author.is_verified", read_only=True, default=False
+    )
+    author_is_premium = serializers.BooleanField(
+        source="author.is_premium", read_only=True, default=False
+    )
     is_following = serializers.SerializerMethodField()
     photos = PostPhotoSerializer(many=True, read_only=True)
     comments = CommentSerializer(many=True, read_only=True)
@@ -124,12 +128,6 @@ class PostDetailSerializer(serializers.ModelSerializer):
     def get_author_photo(self, obj):
         return get_primary_photo_url(getattr(obj.author, "profile", None))
 
-    def get_author_is_verified(self, obj):
-        return bool(getattr(obj.author, "is_verified", False))
-
-    def get_author_is_premium(self, obj):
-        return bool(getattr(obj.author, "is_premium", False))
-
     def get_is_following(self, obj):
         annotated = getattr(obj, "is_following", None)
         if annotated is not None:
@@ -156,16 +154,15 @@ class PostDetailSerializer(serializers.ModelSerializer):
         return "video" if obj.video_url else "photo"
 
     def get_likes_count(self, obj):
-        return obj.likes.count()
+        return annotated_count(obj, "likes_count", related_name="likes")
 
     def get_comments_count(self, obj):
-        return obj.comments.count()
+        return annotated_count(obj, "comments_count", related_name="comments")
 
     def get_is_liked(self, obj):
-        request = self.context.get("request")
-        if request and request.user.is_authenticated:
-            return obj.likes.filter(user=request.user).exists()
-        return False
+        return is_related_for_user(
+            obj, self.context, relation_name="likes", cache_key="_liked_post_ids"
+        )
 
     def get_reaction_counts(self, obj):
         counts = Counter(
@@ -181,6 +178,16 @@ class PostDetailSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         if not request or not request.user.is_authenticated:
             return None
+
+        # Try to use annotated or cached value first
+        # Views can prefetch this into context to avoid per-object DB queries
+        liked_reaction = None
+        cache = self.context.get("_my_reaction_by_post")
+        if cache is not None:
+            liked_reaction = cache.get(str(getattr(obj, "id", "")))
+
+        if liked_reaction is not None:
+            return liked_reaction
 
         reaction = (
             obj.likes.filter(user=request.user)

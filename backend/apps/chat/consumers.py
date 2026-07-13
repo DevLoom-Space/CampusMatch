@@ -44,6 +44,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
         self.match_id: str = self.scope["url_route"]["kwargs"]["match_id"]
         self.room_group: str = f"chat_{self.match_id}"
         self.user = self.scope.get("user")
+        selected_subprotocol = self.scope.get("selected_subprotocol")
 
         # Reject unauthenticated or anonymous users
         if (
@@ -60,7 +61,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
             return
 
         await self.channel_layer.group_add(self.room_group, self.channel_name)
-        await self.accept()
+        await self.accept(subprotocol=selected_subprotocol)
         await self._set_presence_online()
         await self._publish_presence("presence_online")
         pending_delivered = await self._mark_pending_delivered_for_user()
@@ -236,16 +237,10 @@ class ChatConsumer(AsyncWebsocketConsumer):
         await self.send(
             text_data=json.dumps(
                 {
-                    "type": "message_read",
-                    "message_ids": event["message_ids"],
-                }
-            )
-        )
-        await self.send(
-            text_data=json.dumps(
-                {
                     "type": "read_receipt",
                     "message_ids": event["message_ids"],
+                    "read_at": event.get("read_at"),
+                    "delivered_at": event.get("delivered_at"),
                 }
             )
         )

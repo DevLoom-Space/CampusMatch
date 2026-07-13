@@ -220,6 +220,45 @@ class MessageRequest(models.Model):
         return f"MsgReq({self.sender_id}->{self.recipient_id}, {self.status})"
 
 
+class ChatInboxPreference(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="chat_inbox_preferences",
+    )
+    match = models.ForeignKey(
+        Match,
+        on_delete=models.CASCADE,
+        related_name="inbox_preferences",
+    )
+    is_pinned = models.BooleanField(default=False)
+    pinned_at = models.DateTimeField(null=True, blank=True)
+    is_archived = models.BooleanField(default=False)
+    is_deleted = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "match"],
+                name="chat_unique_inbox_preference",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["user", "is_deleted"], name="chat_inbox_user_del_idx"),
+            models.Index(
+                fields=["user", "is_archived"], name="chat_inbox_user_arch_idx"
+            ),
+            models.Index(fields=["user", "is_pinned"], name="chat_inbox_user_pin_idx"),
+            models.Index(fields=["user", "updated_at"], name="chat_inbox_user_upd_idx"),
+        ]
+
+    def __str__(self):
+        return f"InboxPref({self.user_id}, {self.match_id})"
+
+
 class MessageReaction(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     message = models.ForeignKey(

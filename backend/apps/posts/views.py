@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from django.core.files.storage import default_storage
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.text import get_valid_filename
@@ -49,6 +50,22 @@ class PostViewSet(viewsets.ModelViewSet):
         author_id = self.request.query_params.get("author_id")
         if author_id:
             queryset = queryset.filter(author_id=author_id)
+
+        comment_author_id = self.request.query_params.get("comment_author_id")
+        if comment_author_id:
+            queryset = queryset.filter(comments__author_id=comment_author_id).exclude(
+                author_id=comment_author_id
+            )
+
+        has_media = self.request.query_params.get("has_media")
+        if str(has_media).lower() in {"1", "true", "yes"}:
+            queryset = queryset.filter(
+                Q(photos__isnull=False)
+                | (Q(video_url__isnull=False) & ~Q(video_url=""))
+            )
+
+        if comment_author_id or str(has_media).lower() in {"1", "true", "yes"}:
+            queryset = queryset.distinct()
 
         return queryset.order_by("-created_at")
 
@@ -313,29 +330,6 @@ class PostViewSet(viewsets.ModelViewSet):
             removed = True
         else:
             CommentLike.objects.create(comment=comment, user=request.user)
-            if comment.author_id != request.user.id:
-                sender_name = self._actor_name(request.user)
-                preview = comment.text[:80]
-                self._create_notification(
-                    recipient=comment.author,
-                    actor=request.user,
-                    notification_type="comment_like",
-                    metadata={
-                        "post_id": str(post.id),
-                        "comment_id": str(comment.id),
-                        "preview": preview,
-                    },
-                )
-                self._send_push_if_enabled(
-                    recipient=comment.author,
-                    title="Comment liked",
-                    body=f"{sender_name} liked your comment",
-                    data={
-                        "type": "comment_like",
-                        "post_id": str(post.id),
-                        "comment_id": str(comment.id),
-                    },
-                )
 
         refreshed_comment = (
             Comment.objects.select_related("author", "author__profile")

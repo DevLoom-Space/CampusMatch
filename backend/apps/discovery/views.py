@@ -68,6 +68,37 @@ def _bump_discovery_cache_version(user_id: str) -> None:
         cache.set(key, 2, None)
 
 
+def _bump_mutuals_cache_version(user_id: str) -> None:
+    """Increment mutuals cache version for a user to invalidate all their mutuals caches."""
+    key = f"mutuals:v:{str(user_id)}"
+    try:
+        cache.incr(key)
+    except ValueError:
+        cache.set(key, 1, None)
+
+
+def _bump_related_viewers_mutuals_cache_versions(*user_ids: str) -> None:
+    """Aggressively invalidate mutuals caches for users socially adjacent to provided users."""
+    normalized_user_ids = {str(uid) for uid in user_ids if uid}
+    if not normalized_user_ids:
+        return
+
+    related_viewer_ids = set(normalized_user_ids)
+
+    follower_ids = Follow.objects.filter(
+        following_id__in=normalized_user_ids
+    ).values_list("follower_id", flat=True)
+    following_ids = Follow.objects.filter(
+        follower_id__in=normalized_user_ids
+    ).values_list("following_id", flat=True)
+
+    related_viewer_ids.update(str(uid) for uid in follower_ids)
+    related_viewer_ids.update(str(uid) for uid in following_ids)
+
+    for related_viewer_id in related_viewer_ids:
+        _bump_mutuals_cache_version(related_viewer_id)
+
+
 def _discovery_cache_key(
     user_id: str, page: int, page_size: int, version: int, context: str
 ) -> str:
@@ -1052,6 +1083,11 @@ class FollowUserView(APIView):
         _bump_discovery_cache_version(str(user.id))
         _bump_discovery_cache_version(str(target_user.id))
 
+        _bump_related_viewers_mutuals_cache_versions(
+            str(user.id),
+            str(target_user.id),
+        )
+
         # Create in-app notification
         from accounts.models import Notification
 
@@ -1096,6 +1132,11 @@ class UnfollowUserView(APIView):
         _bump_discovery_cache_version(str(user.id))
         _bump_discovery_cache_version(str(user_id))
 
+        _bump_related_viewers_mutuals_cache_versions(
+            str(user.id),
+            str(user_id),
+        )
+
         return Response({"message": "Unfollowed"}, status=200)
 
 
@@ -1110,6 +1151,14 @@ class GetFollowersView(APIView):
         followers = Follow.objects.filter(following=target_user).select_related(
             "follower", "follower__profile"
         )
+
+        # Support a "known" query param to return only followers the requester already follows (mutuals)
+        known = str(request.query_params.get("known") or "").lower()
+        if known in {"1", "true", "yes"}:
+            viewer_following_ids = Follow.objects.filter(
+                follower=request.user
+            ).values_list("following_id", flat=True)
+            followers = followers.filter(follower_id__in=viewer_following_ids)
 
         follower_ids = [follow.follower_id for follow in followers]
         request_following_ids = set(

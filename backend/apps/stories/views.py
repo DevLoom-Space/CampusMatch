@@ -42,240 +42,6 @@ _story_telemetry_executor = ThreadPoolExecutor(
 )
 
 
-def _story_telemetry_minute_key() -> str:
-    return timezone.now().replace(second=0, microsecond=0).isoformat()
-
-
-def _record_story_telemetry(**metrics) -> None:
-    # Best effort only. Telemetry should never break user-facing requests.
-    try:
-        payload = cache.get(STORY_TELEMETRY_CACHE_KEY) or {}
-        minute_key = _story_telemetry_minute_key()
-        bucket = payload.get(minute_key, {})
-
-        for metric_name, delta in metrics.items():
-            if delta is None:
-                continue
-            try:
-                bucket[metric_name] = float(bucket.get(metric_name, 0.0)) + float(delta)
-            except (TypeError, ValueError):
-                continue
-
-        payload[minute_key] = bucket
-
-        minute_keys = sorted(payload.keys())
-        overflow = len(minute_keys) - STORY_TELEMETRY_BUCKET_WINDOW_MINUTES
-        if overflow > 0:
-            for old_key in minute_keys[:overflow]:
-                payload.pop(old_key, None)
-
-        cache.set(STORY_TELEMETRY_CACHE_KEY, payload, timeout=None)
-    except Exception:
-        logger.debug("story telemetry record failed", exc_info=True)
-
-
-def _record_story_telemetry_async(**metrics) -> None:
-    try:
-        _story_telemetry_executor.submit(_record_story_telemetry, **metrics)
-    except Exception:
-        logger.debug("story telemetry queue failed", exc_info=True)
-
-
-def _get_profile_photo_cached(user_id, profile):
-    cache_key = f"story:viewer_photo:{user_id}"
-    cached = cache.get(cache_key)
-    if cached is not None:
-        return cached
-
-    url = get_primary_photo_url(profile)
-    cache.set(cache_key, url, STORY_PROFILE_PHOTO_CACHE_TTL_SECONDS)
-    return url
-
-
-def _optimize_avatar_url(url):
-    if not url:
-        return None
-    if "cloudinary" in url and "f_auto" not in url:
-        sep = "&" if "?" in url else "?"
-        return f"{url}{sep}f_auto,q_auto,w_96,h_96,c_fill"
-    return url
-
-
-def _get_redis_connection():
-    try:
-        from django_redis import get_redis_connection
-
-        return get_redis_connection("default")
-    except Exception:
-        return None
-
-
-def _redis_story_rank_key(story_id):
-    return f"story:audience:rank:{story_id}"
-
-
-def _redis_story_rank_upsert(story_id, viewer_id, has_liked, timestamp):
-    conn = _get_redis_connection()
-    if conn is None:
-        return
-
-    ts = timestamp or timezone.now()
-    ts_ms = int(ts.timestamp() * 1000)
-    # Keep liked users above viewed-only users while preserving recency ordering.
-    score = ts_ms + (10**15 if has_liked else 0)
-    try:
-        conn.zadd(_redis_story_rank_key(story_id), {str(viewer_id): score})
-    except Exception:
-        logger.debug("redis rank upsert failed", exc_info=True)
-
-
-def _redis_story_rank_remove(story_id, viewer_id):
-    conn = _get_redis_connection()
-    if conn is None:
-        return
-    try:
-        conn.zrem(_redis_story_rank_key(story_id), str(viewer_id))
-    except Exception:
-        logger.debug("redis rank remove failed", exc_info=True)
-
-
-def _encode_audience_cursor_keyset(has_liked: bool, timestamp, viewer_id) -> str:
-    ts = timestamp.isoformat() if timestamp else ""
-    payload = f"aud2:{1 if has_liked else 0}:{ts}:{viewer_id}"
-    return base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii")
-
-
-def _decode_audience_cursor(raw_cursor: str | None) -> dict:
-    if not raw_cursor:
-        return {"mode": "start"}
-
-    try:
-        decoded = base64.urlsafe_b64decode(raw_cursor.encode("ascii")).decode("utf-8")
-    except Exception:
-        return {"mode": "start"}
-
-    if decoded.startswith("aud2:"):
-        _, liked_flag, ts_raw, viewer_id = decoded.split(":", 3)
-        ts = parse_datetime(ts_raw) if ts_raw else None
-        return {
-            "mode": "keyset",
-            "has_liked": liked_flag == "1",
-            "timestamp": ts,
-            "viewer_id": viewer_id,
-        }
-
-    if decoded.startswith("aud:"):
-        _, idx = decoded.split(":", 1)
-        try:
-            return {"mode": "offset", "offset": max(0, int(idx))}
-        except Exception:
-            return {"mode": "start"}
-
-    return {"mode": "start"}
-
-
-def _story_telemetry_snapshot(window_minutes: int = 60) -> dict:
-    payload = cache.get(STORY_TELEMETRY_CACHE_KEY) or {}
-    minute_keys = sorted(payload.keys())
-    window_minutes = max(
-        5, min(int(window_minutes), STORY_TELEMETRY_BUCKET_WINDOW_MINUTES)
-    )
-    selected_keys = minute_keys[-window_minutes:]
-
-    series = []
-    totals = {
-        "sheet_open_count": 0.0,
-        "sheet_open_duration_sum_ms": 0.0,
-        "page_loaded_count": 0.0,
-        "page_loaded_duration_sum_ms": 0.0,
-        "prefetch_count": 0.0,
-        "prefetch_hit_count": 0.0,
-        "viewers_requests": 0.0,
-        "cache_hit_count": 0.0,
-        "cache_miss_count": 0.0,
-        "viewers_latency_sum_ms": 0.0,
-        "sheet_error_count": 0.0,
-    }
-
-    for minute_key in selected_keys:
-        row = payload.get(minute_key) or {}
-        point = {
-            "minute": minute_key,
-            "sheet_open_count": float(row.get("sheet_open_count", 0.0)),
-            "sheet_open_avg_latency_ms": (
-                float(row.get("sheet_open_duration_sum_ms", 0.0))
-                / max(1.0, float(row.get("sheet_open_count", 0.0)))
-            ),
-            "prefetch_hit_rate": (
-                float(row.get("prefetch_hit_count", 0.0))
-                / max(1.0, float(row.get("page_loaded_count", 0.0)))
-            ),
-            "cache_hit_rate": (
-                float(row.get("cache_hit_count", 0.0))
-                / max(1.0, float(row.get("viewers_requests", 0.0)))
-            ),
-            "sheet_error_count": float(row.get("sheet_error_count", 0.0)),
-        }
-        series.append(point)
-
-        for total_key in totals:
-            totals[total_key] += float(row.get(total_key, 0.0))
-
-    summary = {
-        "window_minutes": window_minutes,
-        "points": len(series),
-        "sheet_open_avg_latency_ms": (
-            totals["sheet_open_duration_sum_ms"] / max(1.0, totals["sheet_open_count"])
-        ),
-        "viewer_request_avg_latency_ms": (
-            totals["viewers_latency_sum_ms"] / max(1.0, totals["viewers_requests"])
-        ),
-        "prefetch_hit_rate": totals["prefetch_hit_count"]
-        / max(1.0, totals["page_loaded_count"]),
-        "cache_hit_rate": totals["cache_hit_count"]
-        / max(1.0, totals["viewers_requests"]),
-        "sheet_error_rate": totals["sheet_error_count"]
-        / max(1.0, totals["sheet_open_count"]),
-        "totals": totals,
-    }
-
-    return {
-        "summary": summary,
-        "series": series,
-    }
-
-
-def _story_audience_version_key(story_id) -> str:
-    return f"story:audience:version:{story_id}"
-
-
-def _get_story_audience_version(story_id) -> int:
-    key = _story_audience_version_key(story_id)
-    version = cache.get(key)
-    if version is None:
-        cache.set(key, 1, None)
-        return 1
-    return int(version)
-
-
-def _bump_story_audience_version(story_id) -> None:
-    key = _story_audience_version_key(story_id)
-    try:
-        cache.incr(key)
-    except Exception:
-        current = cache.get(key)
-        next_value = int(current) + 1 if current is not None else 2
-        cache.set(key, next_value, None)
-
-
-def _story_audience_page_cache_key(story_id, author_id, page_size, start) -> str:
-    version = _get_story_audience_version(story_id)
-    return (
-        f"story:audience:{story_id}:author:{author_id}:v:{version}:"
-        f"start:{start}:size:{page_size}"
-    )
-
-
 class StoryViewSet(viewsets.ModelViewSet):
     """
     Stories for Instagram-style 24hr expiring content.
@@ -283,6 +49,235 @@ class StoryViewSet(viewsets.ModelViewSet):
 
     permission_classes = [IsAuthenticated]
     serializer_class = StorySerializer
+
+    @staticmethod
+    def _story_telemetry_minute_key():
+        return timezone.now().replace(second=0, microsecond=0).isoformat()
+
+    @classmethod
+    def _record_story_telemetry(cls, **metrics):
+        try:
+            payload = cache.get(STORY_TELEMETRY_CACHE_KEY) or {}
+            minute_key = cls._story_telemetry_minute_key()
+            bucket = payload.get(minute_key, {})
+
+            for metric_name, delta in metrics.items():
+                if delta is None:
+                    continue
+                try:
+                    bucket[metric_name] = float(bucket.get(metric_name, 0.0)) + float(delta)
+                except (TypeError, ValueError):
+                    continue
+
+            payload[minute_key] = bucket
+
+            minute_keys = sorted(payload.keys())
+            overflow = len(minute_keys) - STORY_TELEMETRY_BUCKET_WINDOW_MINUTES
+            if overflow > 0:
+                for old_key in minute_keys[:overflow]:
+                    payload.pop(old_key, None)
+
+            cache.set(STORY_TELEMETRY_CACHE_KEY, payload, timeout=None)
+        except Exception:
+            logger.debug("story telemetry record failed", exc_info=True)
+
+    @classmethod
+    def _record_story_telemetry_async(cls, **metrics):
+        try:
+            _story_telemetry_executor.submit(cls._record_story_telemetry, **metrics)
+        except Exception:
+            logger.debug("story telemetry queue failed", exc_info=True)
+
+    @staticmethod
+    def _get_profile_photo_cached(user_id, profile):
+        cache_key = f"story:viewer_photo:{user_id}"
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        url = get_primary_photo_url(profile)
+        cache.set(cache_key, url, STORY_PROFILE_PHOTO_CACHE_TTL_SECONDS)
+        return url
+
+    @staticmethod
+    def _optimize_avatar_url(url):
+        if not url:
+            return None
+        if "cloudinary" in url and "f_auto" not in url:
+            sep = "&" if "?" in url else "?"
+            return f"{url}{sep}f_auto,q_auto,w_96,h_96,c_fill"
+        return url
+
+    @staticmethod
+    def _get_redis_connection():
+        try:
+            from django_redis import get_redis_connection
+
+            return get_redis_connection("default")
+        except Exception:
+            return None
+
+    @staticmethod
+    def _redis_story_rank_key(story_id):
+        return f"story:audience:rank:{story_id}"
+
+    @classmethod
+    def _redis_story_rank_upsert(cls, story_id, viewer_id, has_liked, timestamp):
+        conn = cls._get_redis_connection()
+        if conn is None:
+            return
+
+        ts = timestamp or timezone.now()
+        ts_ms = int(ts.timestamp() * 1000)
+        score = ts_ms + (10**15 if has_liked else 0)
+        try:
+            conn.zadd(cls._redis_story_rank_key(story_id), {str(viewer_id): score})
+        except Exception:
+            logger.debug("redis rank upsert failed", exc_info=True)
+
+    @classmethod
+    def _redis_story_rank_remove(cls, story_id, viewer_id):
+        conn = cls._get_redis_connection()
+        if conn is None:
+            return
+        try:
+            conn.zrem(cls._redis_story_rank_key(story_id), str(viewer_id))
+        except Exception:
+            logger.debug("redis rank remove failed", exc_info=True)
+
+    @staticmethod
+    def _encode_audience_cursor_keyset(has_liked: bool, timestamp, viewer_id) -> str:
+        ts = timestamp.isoformat() if timestamp else ""
+        payload = f"aud2:{1 if has_liked else 0}:{ts}:{viewer_id}"
+        return base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii")
+
+    @staticmethod
+    def _decode_audience_cursor(raw_cursor: str | None) -> dict:
+        if not raw_cursor:
+            return {"mode": "start"}
+
+        try:
+            decoded = base64.urlsafe_b64decode(raw_cursor.encode("ascii")).decode("utf-8")
+        except Exception:
+            return {"mode": "start"}
+
+        if decoded.startswith("aud2:"):
+            _, liked_flag, ts_raw, viewer_id = decoded.split(":", 3)
+            ts = parse_datetime(ts_raw) if ts_raw else None
+            return {
+                "mode": "keyset",
+                "has_liked": liked_flag == "1",
+                "timestamp": ts,
+                "viewer_id": viewer_id,
+            }
+
+        if decoded.startswith("aud:"):
+            _, idx = decoded.split(":", 1)
+            try:
+                return {"mode": "offset", "offset": max(0, int(idx))}
+            except Exception:
+                return {"mode": "start"}
+
+        return {"mode": "start"}
+
+    @classmethod
+    def _story_telemetry_snapshot(cls, window_minutes: int = 60) -> dict:
+        payload = cache.get(STORY_TELEMETRY_CACHE_KEY) or {}
+        minute_keys = sorted(payload.keys())
+        window_minutes = max(
+            5, min(int(window_minutes), STORY_TELEMETRY_BUCKET_WINDOW_MINUTES)
+        )
+        selected_keys = minute_keys[-window_minutes:]
+
+        series = []
+        totals = {
+            "sheet_open_count": 0.0,
+            "sheet_open_duration_sum_ms": 0.0,
+            "page_loaded_count": 0.0,
+            "page_loaded_duration_sum_ms": 0.0,
+            "prefetch_count": 0.0,
+            "prefetch_hit_count": 0.0,
+            "viewers_requests": 0.0,
+            "cache_hit_count": 0.0,
+            "cache_miss_count": 0.0,
+            "viewers_latency_sum_ms": 0.0,
+            "sheet_error_count": 0.0,
+        }
+
+        for minute_key in selected_keys:
+            row = payload.get(minute_key) or {}
+            point = {
+                "minute": minute_key,
+                "sheet_open_count": float(row.get("sheet_open_count", 0.0)),
+                "sheet_open_avg_latency_ms": (
+                    float(row.get("sheet_open_duration_sum_ms", 0.0))
+                    / max(1.0, float(row.get("sheet_open_count", 0.0)))
+                ),
+                "prefetch_hit_rate": (
+                    float(row.get("prefetch_hit_count", 0.0))
+                    / max(1.0, float(row.get("page_loaded_count", 0.0)))
+                ),
+                "cache_hit_rate": (
+                    float(row.get("cache_hit_count", 0.0))
+                    / max(1.0, float(row.get("viewers_requests", 0.0)))
+                ),
+                "sheet_error_count": float(row.get("sheet_error_count", 0.0)),
+            }
+            series.append(point)
+
+            for total_key in totals:
+                totals[total_key] += float(row.get(total_key, 0.0))
+
+        summary = {
+            "window_minutes": window_minutes,
+            "points": len(series),
+            "sheet_open_avg_latency_ms": (
+                totals["sheet_open_duration_sum_ms"] / max(1.0, totals["sheet_open_count"])
+            ),
+            "viewer_request_avg_latency_ms": (
+                totals["viewers_latency_sum_ms"] / max(1.0, totals["viewers_requests"])
+            ),
+            "prefetch_hit_rate": totals["prefetch_hit_count"]
+            / max(1.0, totals["page_loaded_count"]),
+            "cache_hit_rate": totals["cache_hit_count"]
+            / max(1.0, totals["viewers_requests"]),
+            "sheet_error_rate": totals["sheet_error_count"]
+            / max(1.0, totals["sheet_open_count"]),
+            "totals": totals,
+        }
+
+        return {"summary": summary, "series": series}
+
+    @staticmethod
+    def _story_audience_version_key(story_id) -> str:
+        return f"story:audience:version:{story_id}"
+
+    @classmethod
+    def _get_story_audience_version(cls, story_id) -> int:
+        key = cls._story_audience_version_key(story_id)
+        version = cache.get(key)
+        if version is None:
+            cache.set(key, 1, None)
+            return 1
+        return int(version)
+
+    @classmethod
+    def _bump_story_audience_version(cls, story_id) -> None:
+        key = cls._story_audience_version_key(story_id)
+        try:
+            cache.incr(key)
+        except Exception:
+            current = cache.get(key)
+            next_value = int(current) + 1 if current is not None else 2
+            cache.set(key, next_value, None)
+
+    @classmethod
+    def _story_audience_page_cache_key(cls, story_id, author_id, page_size, start) -> str:
+        version = cls._get_story_audience_version(story_id)
+        return (
+            f"story:audience:{story_id}:author:{author_id}:v:{version}:"
+            f"start:{start}:size:{page_size}"
+        )
 
     def get_queryset(self):
         # Only return non-expired stories
@@ -352,12 +347,12 @@ class StoryViewSet(viewsets.ModelViewSet):
             )
 
         if event_name == "story_viewers_sheet_opened":
-            _record_story_telemetry_async(
+            self._record_story_telemetry_async(
                 sheet_open_count=1,
                 sheet_open_duration_sum_ms=payload.get("duration_ms") or 0,
             )
         elif event_name == "story_viewers_page_loaded":
-            _record_story_telemetry_async(
+            self._record_story_telemetry_async(
                 page_loaded_count=1,
                 page_loaded_duration_sum_ms=payload.get("duration_ms") or 0,
                 prefetch_hit_count=(
@@ -365,9 +360,9 @@ class StoryViewSet(viewsets.ModelViewSet):
                 ),
             )
         elif event_name == "story_viewers_page_prefetched":
-            _record_story_telemetry_async(prefetch_count=1)
+            self._record_story_telemetry_async(prefetch_count=1)
         elif event_name == "story_viewers_sheet_error":
-            _record_story_telemetry_async(sheet_error_count=1)
+            self._record_story_telemetry_async(sheet_error_count=1)
 
         return Response({"ok": True}, status=status.HTTP_202_ACCEPTED)
 
@@ -386,7 +381,7 @@ class StoryViewSet(viewsets.ModelViewSet):
         except (TypeError, ValueError):
             window_minutes = 60
 
-        return Response(_story_telemetry_snapshot(window_minutes=window_minutes))
+        return Response(self._story_telemetry_snapshot(window_minutes=window_minutes))
 
     @action(
         detail=False,
@@ -403,7 +398,7 @@ class StoryViewSet(viewsets.ModelViewSet):
         except (TypeError, ValueError):
             window_minutes = 60
 
-        snapshot = _story_telemetry_snapshot(window_minutes=window_minutes)
+        snapshot = self._story_telemetry_snapshot(window_minutes=window_minutes)
         snapshot_json = json.dumps(snapshot)
         html = f"""
 <!doctype html>
@@ -513,8 +508,8 @@ class StoryViewSet(viewsets.ModelViewSet):
         story = self.get_object()
         if story.author_id == request.user.id:
             StoryView.objects.filter(story=story, viewer=request.user).delete()
-            _bump_story_audience_version(story.id)
-            _redis_story_rank_remove(story.id, request.user.id)
+            self._bump_story_audience_version(story.id)
+            self._redis_story_rank_remove(story.id, request.user.id)
             return Response(
                 {"detail": "Owners do not count as viewers"},
                 status=status.HTTP_200_OK,
@@ -525,10 +520,10 @@ class StoryViewSet(viewsets.ModelViewSet):
         )
 
         if created:
-            _bump_story_audience_version(story.id)
+            self._bump_story_audience_version(story.id)
             row = StoryAudience.objects.filter(story=story, viewer=request.user).first()
             if row:
-                _redis_story_rank_upsert(
+                self._redis_story_rank_upsert(
                     story.id,
                     request.user.id,
                     row.has_liked,
@@ -558,17 +553,17 @@ class StoryViewSet(viewsets.ModelViewSet):
 
         if not created:
             story_like.delete()
-            _bump_story_audience_version(story.id)
+            self._bump_story_audience_version(story.id)
             row = StoryAudience.objects.filter(story=story, viewer=request.user).first()
             if row:
-                _redis_story_rank_upsert(
+                self._redis_story_rank_upsert(
                     story.id,
                     request.user.id,
                     row.has_liked,
                     row.last_interaction_at,
                 )
             else:
-                _redis_story_rank_remove(story.id, request.user.id)
+                self._redis_story_rank_remove(story.id, request.user.id)
             story.refresh_from_db(fields=["likes_count_cached"])
             likes_count = max(0, int(story.likes_count_cached))
             return Response(
@@ -581,10 +576,10 @@ class StoryViewSet(viewsets.ModelViewSet):
 
         story.refresh_from_db(fields=["likes_count_cached"])
         likes_count = int(story.likes_count_cached)
-        _bump_story_audience_version(story.id)
+        self._bump_story_audience_version(story.id)
         row = StoryAudience.objects.filter(story=story, viewer=request.user).first()
         if row:
-            _redis_story_rank_upsert(
+            self._redis_story_rank_upsert(
                 story.id,
                 request.user.id,
                 row.has_liked,
@@ -746,7 +741,7 @@ class StoryViewSet(viewsets.ModelViewSet):
             page_size = default_page_size
         page_size = max(1, min(page_size, 50))
 
-        cursor_info = _decode_audience_cursor(raw_cursor)
+        cursor_info = self._decode_audience_cursor(raw_cursor)
 
         base_qs = (
             StoryAudience.objects.filter(story=story)
@@ -759,12 +754,12 @@ class StoryViewSet(viewsets.ModelViewSet):
 
         def _serialize_audience_row(row):
             profile = getattr(row.viewer, "profile", None)
-            full_photo = _get_profile_photo_cached(row.viewer_id, profile)
+            full_photo = self._get_profile_photo_cached(row.viewer_id, profile)
             return {
                 "viewer_id": str(row.viewer_id),
                 "viewer_name": getattr(profile, "full_name", None),
                 "viewer_photo": full_photo,
-                "viewer_photo_small": _optimize_avatar_url(full_photo),
+                "viewer_photo_small": self._optimize_avatar_url(full_photo),
                 "viewer_is_verified": bool(getattr(row.viewer, "is_verified", False)),
                 "viewed_at": row.viewed_at,
                 "has_liked": bool(row.has_liked),
@@ -776,7 +771,7 @@ class StoryViewSet(viewsets.ModelViewSet):
             latest_row.last_interaction_at if latest_row else story.created_at
         )
         if use_cursor_pagination and not raw_cursor:
-            version = _get_story_audience_version(story.id)
+            version = self._get_story_audience_version(story.id)
             etag_src = f"{story.id}:{version}:{page_size}:{int(total_count)}"
             etag_value = (
                 f'W/"{hashlib.sha256(etag_src.encode("utf-8")).hexdigest()[:16]}"'
@@ -789,7 +784,7 @@ class StoryViewSet(viewsets.ModelViewSet):
             start = max(0, int(cursor_info.get("offset") or 0))
         cache_key = None
         if use_cursor_pagination and not raw_cursor:
-            cache_key = _story_audience_page_cache_key(
+            cache_key = self._story_audience_page_cache_key(
                 story.id,
                 request.user.id,
                 page_size,
@@ -797,7 +792,7 @@ class StoryViewSet(viewsets.ModelViewSet):
             )
             cached_payload = cache.get(cache_key)
             if cached_payload is not None:
-                _record_story_telemetry_async(
+                self._record_story_telemetry_async(
                     viewers_requests=1,
                     cache_hit_count=1,
                     viewers_latency_sum_ms=(perf_counter() - started_at) * 1000,
@@ -823,7 +818,7 @@ class StoryViewSet(viewsets.ModelViewSet):
             if redis_conn is not None:
                 try:
                     raw_ids = redis_conn.zrevrange(
-                        _redis_story_rank_key(story.id),
+                        self._redis_story_rank_key(story.id),
                         0,
                         page_size,
                     )
@@ -838,7 +833,7 @@ class StoryViewSet(viewsets.ModelViewSet):
             audience = [_serialize_audience_row(row) for row in ordered_qs]
             serializer = StoryViewerSerializer(audience, many=True)
             payload = serializer.data
-            _record_story_telemetry_async(
+            self._record_story_telemetry_async(
                 viewers_requests=1,
                 cache_miss_count=1,
                 viewers_latency_sum_ms=(perf_counter() - started_at) * 1000,
@@ -890,7 +885,7 @@ class StoryViewSet(viewsets.ModelViewSet):
         next_cursor = None
         if has_more and page_rows:
             last_row = page_rows[-1]
-            next_cursor = _encode_audience_cursor_keyset(
+            next_cursor = self._encode_audience_cursor_keyset(
                 has_liked=bool(last_row.has_liked),
                 timestamp=last_row.last_interaction_at,
                 viewer_id=str(last_row.viewer_id),
@@ -919,7 +914,7 @@ class StoryViewSet(viewsets.ModelViewSet):
         if cache_key:
             cache.set(cache_key, payload, STORY_AUDIENCE_CACHE_TTL_SECONDS)
 
-        _record_story_telemetry_async(
+        self._record_story_telemetry_async(
             viewers_requests=1,
             cache_miss_count=1,
             viewers_latency_sum_ms=(perf_counter() - started_at) * 1000,

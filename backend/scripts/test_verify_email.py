@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Test verification email sending - mimics exactly what the app does."""
+"""Test verification email sending - moved to scripts to avoid test discovery."""
 
 import os
 import sys
@@ -59,18 +59,18 @@ try:
 
     User = get_user_model()
 
-    # Create or get test user
-    test_user, created = User.objects.get_or_create(
-        email="test_verification_email_function@example.com",
-        defaults={
-            "username": "test_verification_user",
-            "first_name": "Test",
-        },
-    )
-
-    if created:
-        test_user.set_password("testpass123")
-        test_user.save()
+    # Create or get test user using the project's manager (avoids model-specific fields)
+    test_email = "test_verification_email_function@example.com"
+    test_user = User.objects.filter(email=test_email).first()
+    created = False
+    if not test_user:
+        # Use the custom manager to create a valid user record
+        test_user = User.objects.create_user(
+            email=test_email,
+            password="testpass123",
+            username="test_verification_user",
+        )
+        created = True
         print(f"   Created test user: {test_user.email}")
     else:
         print(f"   Using existing test user: {test_user.email}")

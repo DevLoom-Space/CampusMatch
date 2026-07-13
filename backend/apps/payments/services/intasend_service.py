@@ -6,40 +6,7 @@ from urllib.parse import urlparse
 import requests
 from django.conf import settings
 
-
 logger = logging.getLogger(__name__)
-
-
-def format_phone_number(phone_number: str) -> str:
-    digits = "".join(ch for ch in phone_number if ch.isdigit())
-
-    if digits.startswith("0") and len(digits) == 10:
-        return f"254{digits[1:]}"
-
-    if digits.startswith("7") and len(digits) == 9:
-        return f"254{digits}"
-
-    if digits.startswith("1") and len(digits) == 9:
-        return f"254{digits}"
-
-    if digits.startswith("254") and len(digits) == 12:
-        return digits
-
-    return digits
-
-
-def _as_dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _first_non_empty(*values: Any) -> Any:
-    for value in values:
-        if value is None:
-            continue
-        if isinstance(value, str) and not value.strip():
-            continue
-        return value
-    return None
 
 
 @dataclass(frozen=True)
@@ -86,6 +53,38 @@ class IntaSendClient:
                 "INTASEND_CALLBACK_URL must be a valid HTTPS URL (ngrok/production)"
             )
 
+    @staticmethod
+    def format_phone_number(phone_number: str) -> str:
+        digits = "".join(ch for ch in phone_number if ch.isdigit())
+
+        if digits.startswith("0") and len(digits) == 10:
+            return f"254{digits[1:]}"
+
+        if digits.startswith("7") and len(digits) == 9:
+            return f"254{digits}"
+
+        if digits.startswith("1") and len(digits) == 9:
+            return f"254{digits}"
+
+        if digits.startswith("254") and len(digits) == 12:
+            return digits
+
+        return digits
+
+    @staticmethod
+    def _as_dict(value: Any) -> dict[str, Any]:
+        return value if isinstance(value, dict) else {}
+
+    @staticmethod
+    def _first_non_empty(*values: Any) -> Any:
+        for value in values:
+            if value is None:
+                continue
+            if isinstance(value, str) and not value.strip():
+                continue
+            return value
+        return None
+
     @property
     def base_url(self) -> str:
         if self.test:
@@ -111,7 +110,7 @@ class IntaSendClient:
         account_reference: str,
         transaction_desc: str,
     ) -> IntaSendStkResponse:
-        normalized_phone = format_phone_number(phone_number)
+        normalized_phone = self.format_phone_number(phone_number)
         if len(normalized_phone) != 12 or not (
             normalized_phone.startswith("2547") or normalized_phone.startswith("2541")
         ):
@@ -170,16 +169,16 @@ class IntaSendClient:
         except Exception:
             data = {"raw": response.text}
 
-        invoice = _as_dict(data.get("invoice"))
+        invoice = self._as_dict(data.get("invoice"))
 
-        state = _first_non_empty(
+        state = self._first_non_empty(
             data.get("state"),
             data.get("status"),
             invoice.get("state"),
             invoice.get("status"),
             "PENDING",
         )
-        message = _first_non_empty(
+        message = self._first_non_empty(
             data.get("message"),
             data.get("description"),
             data.get("detail"),
@@ -188,7 +187,7 @@ class IntaSendClient:
 
         return IntaSendStkResponse(
             merchant_request_id=str(
-                _first_non_empty(
+                self._first_non_empty(
                     data.get("api_ref"),
                     invoice.get("api_ref"),
                     account_reference,
@@ -196,14 +195,14 @@ class IntaSendClient:
             ),
             checkout_request_id=(
                 str(
-                    _first_non_empty(
+                    self._first_non_empty(
                         data.get("invoice_id"),
                         invoice.get("invoice_id"),
                         data.get("id"),
                         invoice.get("id"),
                     )
                 )
-                if _first_non_empty(
+                if self._first_non_empty(
                     data.get("invoice_id"),
                     invoice.get("invoice_id"),
                     data.get("id"),
@@ -217,13 +216,13 @@ class IntaSendClient:
             customer_message=str(message) if message is not None else None,
             checkout_link=(
                 str(
-                    _first_non_empty(
+                    self._first_non_empty(
                         data.get("checkout_url"),
                         invoice.get("checkout_url"),
                         data.get("url"),
                     )
                 )
-                if _first_non_empty(
+                if self._first_non_empty(
                     data.get("checkout_url"),
                     invoice.get("checkout_url"),
                     data.get("url"),

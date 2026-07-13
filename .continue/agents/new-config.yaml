@@ -1,0 +1,17 @@
+# This is an example configuration file
+# To learn more, see the full config.yaml reference: https://docs.continue.dev/reference
+
+name: Example Config 
+version: 1.0.0
+schema: v1
+
+# Define which models can be used
+# https://docs.continue.dev/customization/models
+models:
+  - name: Groq Llama 3.3
+    provider: groq
+    model: llama-3.3-70b-versatile
+    apiKey: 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
+    roles:
+      - chat
+      - edit

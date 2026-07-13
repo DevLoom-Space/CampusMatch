@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Test Django email backend directly."""
+"""Test Django email backend directly (moved to scripts to avoid test discovery)."""
 
 import os
 import sys

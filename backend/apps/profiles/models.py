@@ -53,8 +53,29 @@ class Profile(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    # Explicit completeness flag for onboarding flow
+    is_complete = models.BooleanField(default=False, db_index=True)
+
     def __str__(self):
         return self.full_name or self.user.email or str(self.id)
+
+
+class ProfileNudge(models.Model):
+    """Scheduled nudge to prompt users to finish their profile."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    profile = models.ForeignKey(
+        Profile, on_delete=models.CASCADE, related_name="nudges"
+    )
+    send_at = models.DateTimeField()
+    is_sent = models.BooleanField(default=False, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"ProfileNudge({self.profile_id} -> {self.send_at.isoformat()})"
 
 
 class Photo(models.Model):

@@ -5,17 +5,21 @@ from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
 from django.utils.html import strip_tags
 
-
 APP_NAME = "CampusMatch"
 
 
 def _resolve_display_name(user) -> str:
-    return (
-        getattr(user, "username", None)
+    raw_name = (
+        getattr(user, "display_name", None)
         or getattr(user, "first_name", None)
+        or getattr(user, "username", None)
         or getattr(user, "email", None)
-        or "there"
+        or ""
     )
+
+    # Normalize whitespace and title-case multi-word names before templating.
+    normalized_name = " ".join(str(raw_name).strip().split()).title()
+    return normalized_name or "there"
 
 
 def send_templated_email(

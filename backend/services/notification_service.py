@@ -131,6 +131,93 @@ def _broadcast_notification_read_status(notification):
         )
 
 
+def _notification_group_name(recipient_id) -> str:
+    return f"notifications_{recipient_id}"
+
+
+def _broadcast_to_notification_group(recipient_id, event: dict):
+    try:
+        channel_layer = get_channel_layer()
+        if not channel_layer:
+            return
+
+        async_to_sync(channel_layer.group_send)(
+            _notification_group_name(recipient_id),
+            event,
+        )
+    except Exception as exc:
+        logger.warning(
+            "Failed to broadcast notification event recipient_id=%s type=%s error=%s",
+            recipient_id,
+            event.get("type"),
+            exc,
+        )
+
+
+def _get_unread_count_for_recipient_id(recipient_id) -> int:
+    from accounts.models import Notification
+
+    return Notification.objects.filter(
+        recipient_id=recipient_id,
+        is_read=False,
+    ).count()
+
+
+def broadcast_notification_unread_count(recipient_or_id):
+    recipient_id = getattr(recipient_or_id, "id", recipient_or_id)
+    _broadcast_to_notification_group(
+        recipient_id,
+        {
+            "type": "unread_count_update",
+            "unread_count": _get_unread_count_for_recipient_id(recipient_id),
+        },
+    )
+
+
+def broadcast_notifications_marked_read(recipient_or_id, notification_ids: list[str]):
+    recipient_id = getattr(recipient_or_id, "id", recipient_or_id)
+    if not notification_ids:
+        return
+
+    _broadcast_to_notification_group(
+        recipient_id,
+        {
+            "type": "notifications_marked_read",
+            "notification_ids": [str(notification_id) for notification_id in notification_ids],
+        },
+    )
+    broadcast_notification_unread_count(recipient_id)
+
+
+def broadcast_notification_deleted(recipient_or_id, notification_id: str):
+    recipient_id = getattr(recipient_or_id, "id", recipient_or_id)
+    _broadcast_to_notification_group(
+        recipient_id,
+        {
+            "type": "notification_deleted",
+            "notification_id": str(notification_id),
+        },
+    )
+    broadcast_notification_unread_count(recipient_id)
+
+
+def broadcast_notifications_cleared(recipient_or_id):
+    recipient_id = getattr(recipient_or_id, "id", recipient_or_id)
+    _broadcast_to_notification_group(
+        recipient_id,
+        {
+            "type": "notifications_cleared",
+        },
+    )
+    _broadcast_to_notification_group(
+        recipient_id,
+        {
+            "type": "unread_count_update",
+            "unread_count": 0,
+        },
+    )
+
+
 def _serialize_notification_for_ws(notification):
     from accounts.serializers import NotificationSerializer
 
@@ -398,7 +485,26 @@ def mark_notification_read(notification):
         notification.is_read = True
         notification.save(update_fields=["is_read"])
         _broadcast_notification_read_status(notification)
+        broadcast_notification_unread_count(notification.recipient_id)
     return notification
+
+
+def mark_notifications_read_for_user(user):
+    from accounts.models import Notification
+
+    notification_ids = [
+        str(notification_id)
+        for notification_id in Notification.objects.filter(
+            recipient=user,
+            is_read=False,
+        ).values_list("id", flat=True)
+    ]
+
+    if notification_ids:
+        Notification.objects.filter(id__in=notification_ids).update(is_read=True)
+        broadcast_notifications_marked_read(user, notification_ids)
+
+    return notification_ids
 
 
 def get_unread_count(user):

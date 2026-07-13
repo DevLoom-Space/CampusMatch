@@ -13,14 +13,13 @@ from rest_framework.views import APIView
 
 from .models import BoostPurchase, PaymentTransaction, SubscriptionPlan
 from .serializers import InitiateSubscriptionSerializer
-from .services.intasend_service import IntaSendClient, format_phone_number
+from .services.intasend_service import IntaSendClient
 from .services.payments import (
     parse_webhook_json,
     extract_signature,
     process_intasend_webhook,
     verify_webhook_signature,
 )
-
 
 BASE_BOOST_PRICE = 149
 BOOST_DURATION_MINUTES = 30
@@ -40,11 +39,6 @@ SUBSCRIPTION_PRICE_MAP = {
 }
 
 logger = logging.getLogger(__name__)
-
-
-def _resolve_subscription_amount(user, plan_code: str, fallback_amount: int) -> int:
-    price_map = SUBSCRIPTION_PRICE_MAP[bool(getattr(user, "is_verified", False))]
-    return int(price_map.get(plan_code, fallback_amount))
 
 
 class PurchaseBoostView(APIView):
@@ -95,12 +89,19 @@ class PurchaseBoostView(APIView):
 class InitiateSubscriptionPaymentView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @staticmethod
+    def _resolve_subscription_amount(user, plan_code: str, fallback_amount: int) -> int:
+        price_map = SUBSCRIPTION_PRICE_MAP[bool(getattr(user, "is_verified", False))]
+        return int(price_map.get(plan_code, fallback_amount))
+
     def post(self, request):
         serializer = InitiateSubscriptionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         plan_code = serializer.validated_data["plan_code"]
-        phone_number = format_phone_number(serializer.validated_data["phone_number"])
+        phone_number = IntaSendClient.format_phone_number(
+            serializer.validated_data["phone_number"]
+        )
         if not phone_number:
             raise ValidationError(
                 {"phone_number": "Enter a valid M-Pesa phone number."}
@@ -110,7 +111,7 @@ class InitiateSubscriptionPaymentView(APIView):
         if not plan:
             raise ValidationError("Invalid or inactive plan.")
 
-        amount = _resolve_subscription_amount(request.user, plan.code, plan.amount)
+        amount = self._resolve_subscription_amount(request.user, plan.code, plan.amount)
 
         tx_ref = f"mpesa_{uuid.uuid4().hex}"
 

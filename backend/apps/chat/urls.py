@@ -8,10 +8,12 @@ from .views import (
     StartOrOpenConversationView,
     MessageRequestStartView,
     MyMessageRequestsView,
+    ChatInboxBulkActionView,
     ChatUnreadSummaryView,
     MessageRequestApproveView,
     MessageRequestRejectView,
     MessageReactionView,
+    MarkMatchMessagesReadView,
     CallSignalView,
     DeleteMessageView,
 )
@@ -29,7 +31,14 @@ urlpatterns = [
         name="start_or_open_conversation",
     ),
     path("requests/", MyMessageRequestsView.as_view(), name="my_message_requests"),
-    path("unread-summary/", ChatUnreadSummaryView.as_view(), name="chat_unread_summary"),
+    path(
+        "inbox/actions/",
+        ChatInboxBulkActionView.as_view(),
+        name="chat_inbox_bulk_actions",
+    ),
+    path(
+        "unread-summary/", ChatUnreadSummaryView.as_view(), name="chat_unread_summary"
+    ),
     path(
         "requests/start/<uuid:user_id>/",
         MessageRequestStartView.as_view(),
@@ -57,6 +66,11 @@ urlpatterns = [
     ),
     path(
         "<uuid:match_id>/messages/", MatchMessagesView.as_view(), name="match_messages"
+    ),
+    path(
+        "<uuid:match_id>/messages/mark-read/",
+        MarkMatchMessagesReadView.as_view(),
+        name="mark_match_messages_read",
     ),
     path(
         "<uuid:match_id>/messages/send/", SendMessageView.as_view(), name="send_message"

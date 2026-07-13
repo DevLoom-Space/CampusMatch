@@ -8,9 +8,11 @@ from accounts.models import User
 
 
 class ProfileSerializer(serializers.ModelSerializer):
-    user_id = serializers.SerializerMethodField()
+    user_id = serializers.CharField(read_only=True)
     username = serializers.CharField(source="user.username", required=False)
-    display_handle = serializers.SerializerMethodField()
+    display_handle = serializers.CharField(
+        source="user.username", read_only=True, allow_null=True
+    )
     photos = serializers.SerializerMethodField()
 
     class Meta:
@@ -38,12 +40,6 @@ class ProfileSerializer(serializers.ModelSerializer):
             "updated_at",
         )
         read_only_fields = ("id", "created_at", "updated_at")
-
-    def get_user_id(self, obj):
-        return str(obj.user_id)
-
-    def get_display_handle(self, obj):
-        return f"@{obj.user.username}" if getattr(obj.user, "username", None) else None
 
     def get_photos(self, obj):
         photos = []
@@ -79,9 +75,11 @@ class ProfileSerializer(serializers.ModelSerializer):
     def validate_username(self, value):
         normalized = validate_username_value(value)
         user = getattr(self.instance, "user", None)
-        if User.objects.filter(username__iexact=normalized).exclude(
-            id=getattr(user, "id", None)
-        ).exists():
+        if (
+            User.objects.filter(username__iexact=normalized)
+            .exclude(id=getattr(user, "id", None))
+            .exists()
+        ):
             raise serializers.ValidationError("That username is already taken.")
         return normalized
 
@@ -186,7 +184,8 @@ class UsernameAvailabilitySerializer(serializers.Serializer):
         normalized = self.validated_data["username"]
         current_username = (
             getattr(user, "username", None).lower()
-            if getattr(user, "is_authenticated", False) and getattr(user, "username", None)
+            if getattr(user, "is_authenticated", False)
+            and getattr(user, "username", None)
             else None
         )
         taken_by_other = User.objects.filter(username__iexact=normalized)
@@ -217,7 +216,9 @@ class UsernameAvailabilitySerializer(serializers.Serializer):
             "username": normalized,
             "display_handle": f"@{normalized}",
             "available": available,
-            "is_current_user": bool(current_username and current_username == normalized),
+            "is_current_user": bool(
+                current_username and current_username == normalized
+            ),
             "suggestions": suggestions,
         }
 

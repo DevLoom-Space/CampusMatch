@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Test SMTP connection and email delivery."""
+"""Test SMTP connection and email delivery (moved to scripts to avoid test discovery)."""
 
 import os
 import smtplib

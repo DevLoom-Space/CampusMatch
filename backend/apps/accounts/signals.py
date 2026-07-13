@@ -95,13 +95,32 @@ def notification_on_comment_like(sender, instance, created, **kwargs):
     """Create notification when user likes a comment."""
     if created:
         from services import create_like_notification
+        from accounts.models import Notification
 
         try:
-            create_like_notification(
+            # Avoid creating a duplicate notification if one already exists
+            existing = Notification.objects.filter(
                 recipient=instance.comment.author,
                 actor=instance.user,
-                like_type="comment",
-                target_id=str(instance.comment.id),
+                notification_type="comment_like",
+                metadata__comment_id=str(instance.comment.id),
+            ).exists()
+            if existing:
+                return
+
+            # Create notification with post and comment metadata (match previous view behavior)
+            from services.notification_service import create_notification
+
+            preview = getattr(instance.comment, "text", "")[:80]
+            create_notification(
+                recipient=instance.comment.author,
+                actor=instance.user,
+                notification_type="comment_like",
+                metadata={
+                    "post_id": str(instance.comment.post.id),
+                    "comment_id": str(instance.comment.id),
+                    "preview": preview,
+                },
             )
         except Exception as e:
             logger.error(f"Error creating comment like notification: {e}")

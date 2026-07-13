@@ -1,10 +1,8 @@
 """JWT authentication middleware for Django Channels WebSocket connections.
 
-The JWT access token is expected as a query-parameter:
-  ws://host/ws/chat/<match_id>/?token=<access_token>
+The access token is expected either in the Authorization header for native
+clients or in the websocket subprotocol list for browser-compatible clients.
 """
-
-from urllib.parse import parse_qs
 
 from channels.db import database_sync_to_async
 from channels.middleware import BaseMiddleware
@@ -12,6 +10,33 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import AccessToken
+
+WEBSOCKET_AUTH_SUBPROTOCOL = "campusmatch.jwt"
+WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX = f"{WEBSOCKET_AUTH_SUBPROTOCOL}."
+
+
+def _get_scope_headers(scope):
+    return {
+        str(key).lower(): value.decode("utf-8")
+        for key, value in scope.get("headers", [])
+    }
+
+
+def _extract_token_from_scope(scope):
+    headers = _get_scope_headers(scope)
+    authorization = headers.get("authorization", "")
+    if authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+        if token:
+            return token, None
+
+    for subprotocol in scope.get("subprotocols", []) or []:
+        if str(subprotocol).startswith(WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX):
+            token = str(subprotocol)[len(WEBSOCKET_AUTH_SUBPROTOCOL_PREFIX) :].strip()
+            if token:
+                return token, WEBSOCKET_AUTH_SUBPROTOCOL
+
+    return None, None
 
 
 @database_sync_to_async
@@ -30,14 +55,14 @@ class JWTAuthMiddleware(BaseMiddleware):
     """Attach an authenticated user to the scope via JWT query param."""
 
     async def __call__(self, scope, receive, send):
-        query_string = scope.get("query_string", b"").decode("utf-8")
-        params = parse_qs(query_string)
-        token_list = params.get("token", [])
+        token, selected_subprotocol = _extract_token_from_scope(scope)
 
-        if token_list:
-            scope["user"] = await _get_user(token_list[0])
+        if token:
+            scope["user"] = await _get_user(token)
         else:
             scope["user"] = AnonymousUser()
+
+        scope["selected_subprotocol"] = selected_subprotocol
 
         return await super().__call__(scope, receive, send)
 

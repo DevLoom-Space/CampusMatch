@@ -14,6 +14,7 @@ from .serializers import ProfileSerializer, UsernameAvailabilitySerializer
 from .models import Photo
 from .serializers import PhotoSerializer
 from .media import get_primary_photo_url
+from utils.upload_validation import validate_profile_image_upload
 
 
 class MyProfileView(generics.RetrieveUpdateAPIView):
@@ -74,6 +75,8 @@ class ProfilePhotoUploadView(APIView):
                 {"error": "No file provided."}, status=status.HTTP_400_BAD_REQUEST
             )
 
+        validate_profile_image_upload(uploaded_file)
+
         safe_name = get_valid_filename(uploaded_file.name or "profile-media")
         saved_path = default_storage.save(
             f"profile_uploads/{request.user.id}/{safe_name}", uploaded_file
@@ -87,4 +90,29 @@ class ProfilePhotoUploadView(APIView):
                 "size": getattr(uploaded_file, "size", None),
                 "content_type": getattr(uploaded_file, "content_type", None),
             }
+        )
+
+
+class SkipProfileNudgeView(APIView):
+    """Mark profile as incomplete and schedule a nudge 24 hours later."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        from django.utils import timezone
+        from datetime import timedelta
+
+        profile, _ = Profile.objects.get_or_create(user=request.user)
+        # mark incomplete
+        profile.is_complete = False
+        profile.save(update_fields=["is_complete"])
+
+        # schedule nudge 24 hours from now
+        send_at = timezone.now() + timedelta(hours=24)
+        from .models import ProfileNudge
+
+        ProfileNudge.objects.create(profile=profile, send_at=send_at)
+
+        return Response(
+            {"ok": True, "scheduled_at": send_at.isoformat()}, status=status.HTTP_200_OK
         )

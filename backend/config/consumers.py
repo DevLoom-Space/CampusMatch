@@ -21,8 +21,10 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
     async def connect(self):
         """Called when WebSocket connects."""
         user = self.scope["user"]
+        selected_subprotocol = self.scope.get("selected_subprotocol")
 
         if not user.is_authenticated:
+            logger.warning(f"Anonymous WebSocket connection attempt rejected.")
             await self.close()
             return
 
@@ -32,7 +34,7 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
             self.user_group_name,
             self.channel_name,
         )
-        await self.accept()
+        await self.accept(subprotocol=selected_subprotocol)
 
         logger.debug(f"User {user.id} connected to notifications")
 
@@ -72,6 +74,38 @@ class NotificationConsumer(AsyncJsonWebsocketConsumer):
                 "type": "notification_read",
                 "notification_id": event.get("notification_id"),
                 "is_read": event.get("is_read", True),
+            }
+        )
+
+    async def notifications_marked_read(self, event):
+        """
+        Handle bulk read updates.
+        """
+        await self.send_json(
+            {
+                "type": "notifications_marked_read",
+                "notification_ids": event.get("notification_ids", []),
+            }
+        )
+
+    async def notification_deleted(self, event):
+        """
+        Handle notification deletion updates.
+        """
+        await self.send_json(
+            {
+                "type": "notification_deleted",
+                "notification_id": event.get("notification_id"),
+            }
+        )
+
+    async def notifications_cleared(self, event):
+        """
+        Handle clear-all updates.
+        """
+        await self.send_json(
+            {
+                "type": "notifications_cleared",
             }
         )
 

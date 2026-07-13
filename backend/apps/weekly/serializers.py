@@ -1,4 +1,3 @@
-
 from rest_framework import serializers
 from accounts.privacy import can_view_last_seen, get_matched_user_ids
 from .models import WeeklyDrop, WeeklyDropPick
@@ -8,14 +7,15 @@ from django.utils import timezone
 
 
 class WeeklyPickProfileSerializer(serializers.ModelSerializer):
-    user_id = serializers.SerializerMethodField()
-    username = serializers.SerializerMethodField()
-    display_handle = serializers.SerializerMethodField()
-    campus = serializers.SerializerMethodField()
+    user_id = serializers.CharField(read_only=True)
+    username = serializers.CharField(source="user.username", read_only=True)
+    display_handle = serializers.CharField(
+        source="user.username", read_only=True, allow_null=True
+    )
+    campus = serializers.CharField(source="user.campus.short_code", read_only=True)
     primary_photo = serializers.SerializerMethodField()
     last_active_status = serializers.SerializerMethodField()
-    
-    
+
     class Meta:
         model = Profile
         fields = (
@@ -34,29 +34,18 @@ class WeeklyPickProfileSerializer(serializers.ModelSerializer):
             "last_active_status",
         )
 
-    def get_user_id(self, obj):
-        return str(obj.user_id)
-
-    def get_username(self, obj):
-        return getattr(obj.user, "username", None)
-
-    def get_display_handle(self, obj):
-        return f"@{obj.user.username}" if getattr(obj.user, "username", None) else None
-
-    def get_campus(self, obj):
-        return obj.user.campus.short_code if obj.user.campus else None
-
     def get_primary_photo(self, obj):
         return get_primary_photo_url(obj)
-    
-    
-
 
     def get_last_active_status(self, obj):
         request = self.context.get("request")
         viewer = getattr(request, "user", None)
         matched_user_ids = self.context.get("_matched_user_ids")
-        if matched_user_ids is None and viewer and getattr(viewer, "is_authenticated", False):
+        if (
+            matched_user_ids is None
+            and viewer
+            and getattr(viewer, "is_authenticated", False)
+        ):
             matched_user_ids = get_matched_user_ids(viewer)
             self.context["_matched_user_ids"] = matched_user_ids
 
@@ -69,7 +58,7 @@ class WeeklyPickProfileSerializer(serializers.ModelSerializer):
 
         if not obj.last_active_at:
             return "Not active recently"
-    
+
         now = timezone.now()
         delta = now - obj.last_active_at
 
@@ -84,7 +73,7 @@ class WeeklyPickProfileSerializer(serializers.ModelSerializer):
         else:
             days = delta.days
             return f"Active {days} day ago" if days == 1 else f"Active {days} days ago"
-    
+
 
 class WeeklyDropResponseSerializer(serializers.Serializer):
     drop_id = serializers.UUIDField()

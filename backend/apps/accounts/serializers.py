@@ -2,6 +2,7 @@ import secrets
 import string
 import os
 import json
+import logging
 from datetime import timedelta
 from urllib.parse import quote_plus
 from urllib.request import urlopen
@@ -11,6 +12,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
+from django.db.models.functions import Lower, Trim
 from django.db.utils import NotSupportedError
 from django.utils import timezone
 from rest_framework import serializers
@@ -27,6 +29,7 @@ from .privacy import can_view_last_seen
 from .usernames import validate_username_value
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
 
 CAMPUS_EMAIL_CONFLICT_ERROR = (
     "This campus email is already associated with another account."
@@ -49,7 +52,29 @@ def _campus_email_is_taken(email_address: str, *, exclude_user_id=None) -> bool:
     return queryset.exists()
 
 
+def _signup_email_conflict_rows(queryset, *, limit=10) -> list[dict[str, str]]:
+    return [
+        {"id": str(row["id"]), "email": row["email"]}
+        for row in queryset.values("id", "email")[:limit]
+    ]
+
+
+def _signup_normalized_email_queryset(email_address: str):
+    return (
+        User.objects.exclude(email__isnull=True)
+        .annotate(_signup_normalized_email=Lower(Trim("email")))
+        .filter(_signup_normalized_email=email_address)
+    )
+
+
 class RegisterSerializer(serializers.ModelSerializer):
+    email = serializers.EmailField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=254,
+        validators=[],
+    )
     password = serializers.CharField(write_only=True, min_length=8)
     username = serializers.CharField(
         required=False,
@@ -87,9 +112,63 @@ class RegisterSerializer(serializers.ModelSerializer):
         return attrs
 
     def validate_email(self, value):
-        normalized = value.strip().lower()
-        if User.objects.filter(email__iexact=normalized).exists():
+        normalized = _normalize_email_value(value)
+        logger.debug(
+            "Signup email validation input raw_email=%r normalized_email=%r",
+            value,
+            normalized,
+        )
+
+        if not normalized:
+            return None
+
+        logger.debug(
+            "Signup email existence query: User.objects.filter(email__iexact=%r).exists()",
+            normalized,
+        )
+        existing_users = User.objects.filter(email__iexact=normalized)
+        if existing_users.exists():
+            existing_count = existing_users.count()
+            existing_rows = _signup_email_conflict_rows(existing_users)
+            if existing_count > 1:
+                logger.warning(
+                    "Signup email duplicate candidates found via email__iexact. "
+                    "No data was changed. normalized_email=%r match_count=%s sample_matches=%s",
+                    normalized,
+                    existing_count,
+                    existing_rows,
+                )
+            else:
+                logger.debug(
+                    "Signup email already exists via email__iexact. "
+                    "normalized_email=%r sample_matches=%s",
+                    normalized,
+                    existing_rows,
+                )
             raise serializers.ValidationError("This email already exists.")
+
+        logger.debug(
+            "Signup dirty-email query: User.objects.annotate("
+            "_signup_normalized_email=Lower(Trim('email'))"
+            ").filter(_signup_normalized_email=%r).exists()",
+            normalized,
+        )
+        dirty_users = _signup_normalized_email_queryset(normalized).exclude(
+            email__iexact=normalized
+        )
+        if dirty_users.exists():
+            dirty_count = dirty_users.count()
+            dirty_rows = _signup_email_conflict_rows(dirty_users)
+            logger.warning(
+                "Signup email matched stored dirty email only after trim/lower. "
+                "Blocking signup and leaving data unchanged. "
+                "normalized_email=%r match_count=%s sample_matches=%s",
+                normalized,
+                dirty_count,
+                dirty_rows,
+            )
+            raise serializers.ValidationError("This email already exists.")
+
         return normalized
 
     def validate_username(self, value):
@@ -106,7 +185,25 @@ class RegisterSerializer(serializers.ModelSerializer):
         gender = (validated_data.pop("gender", "") or "").strip().lower()
         ref_code = validated_data.pop("referral_code", "").strip().upper()
 
-        user = User.objects.create_user(password=password, **validated_data)
+        try:
+            user = User.objects.create_user(password=password, **validated_data)
+        except IntegrityError as exc:
+            normalized_email = _normalize_email_value(validated_data.get("email"))
+            if normalized_email:
+                logger.warning(
+                    "Signup user creation hit database IntegrityError after validation. "
+                    "Re-checking email conflicts. normalized_email=%r",
+                    normalized_email,
+                    exc_info=True,
+                )
+                if (
+                    User.objects.filter(email__iexact=normalized_email).exists()
+                    or _signup_normalized_email_queryset(normalized_email).exists()
+                ):
+                    raise serializers.ValidationError(
+                        {"email": ["This email already exists."]}
+                    ) from exc
+            raise
 
         # Auto-create profile
         profile = Profile.objects.create(user=user)
@@ -1137,9 +1234,11 @@ class NotificationSerializer(serializers.ModelSerializer):
 
 
 class MeSerializer(serializers.ModelSerializer):
-    campus = serializers.SerializerMethodField()
+    campus = serializers.CharField(source="campus.short_code", read_only=True)
     subscription_plan = serializers.SerializerMethodField()
-    display_handle = serializers.SerializerMethodField()
+    display_handle = serializers.CharField(
+        source="username", read_only=True, allow_null=True
+    )
 
     class Meta:
         model = User
@@ -1163,12 +1262,6 @@ class MeSerializer(serializers.ModelSerializer):
             "last_seen_visibility",
             "subscription_plan",
         )
-
-    def get_campus(self, obj):
-        return obj.campus.short_code if obj.campus else None
-
-    def get_display_handle(self, obj):
-        return f"@{obj.username}" if obj.username else None
 
     def get_subscription_plan(self, obj):
         from payments.models import PaymentTransaction

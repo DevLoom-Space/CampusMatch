@@ -2,10 +2,11 @@ from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
-from django.db.models import Case, IntegerField, Q, Value, When
+from django.db.models import Case, IntegerField, Q, Value, When, Count, Exists, OuterRef
 
 from discovery.models import Follow
 from discovery.models import Like
+from .models import PostLike
 from matches.models import Match
 from .models import Post, PostFeedPreference
 from .serializers import PostDetailSerializer
@@ -97,6 +98,10 @@ class HomeFeedView(generics.ListAPIView):
                     default=Value(0),
                     output_field=IntegerField(),
                 ),
+                # Annotate counts to allow serializers to use them without extra queries
+                likes_count=Count("likes", distinct=True),
+                comments_count=Count("comments", distinct=True),
+                # Annotate whether the current user liked this post will be set in list()
             )
             .select_related("author", "author__profile")
             .prefetch_related(
@@ -112,3 +117,46 @@ class HomeFeedView(generics.ListAPIView):
         )
 
         return posts
+
+    def list(self, request, *args, **kwargs):
+        """Populate serializer context caches to avoid per-object DB queries."""
+        queryset = self.filter_queryset(self.get_queryset())
+
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            posts = list(page)
+        else:
+            posts = list(queryset)
+
+        post_ids = [p.id for p in posts]
+
+        # Posts liked by current user (ids and reaction map)
+        liked_qs = PostLike.objects.filter(user=request.user, post_id__in=post_ids)
+        liked_post_ids = {
+            str(pid) for pid in liked_qs.values_list("post_id", flat=True)
+        }
+        my_reaction_by_post = {
+            str(pid): rt for pid, rt in liked_qs.values_list("post_id", "reaction_type")
+        }
+
+        # Following ids for authors on this page
+        author_ids = {p.author_id for p in posts}
+        following_ids = {
+            str(fid)
+            for fid in Follow.objects.filter(
+                follower=request.user, following_id__in=author_ids
+            ).values_list("following_id", flat=True)
+        }
+
+        # Attach caches to serializer context
+        context = self.get_serializer_context()
+        context["_liked_post_ids"] = liked_post_ids
+        context["_my_reaction_by_post"] = my_reaction_by_post
+        context["_following_user_ids"] = following_ids
+
+        serializer = self.get_serializer(
+            page if page is not None else queryset, many=True, context=context
+        )
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return Response(serializer.data)

@@ -81,6 +81,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rest_framework",
     "corsheaders",
+    "rest_framework_simplejwt.token_blacklist",
     "accounts",
     "campuses",
     "profiles",
@@ -237,13 +238,18 @@ MEDIA_ROOT = BASE_DIR / "media"
 
 
 AUTH_USER_MODEL = "accounts.User"
-CORS_ALLOW_ALL_ORIGINS = DEBUG or os.getenv(
-    "CORS_ALLOW_ALL_ORIGINS", "false"
-).lower() in (
+_cors_allow_all_requested = os.getenv("CORS_ALLOW_ALL_ORIGINS", "true").lower() in (
     "1",
     "true",
     "yes",
 )
+
+CORS_ALLOW_ALL_ORIGINS = DEBUG and _cors_allow_all_requested
+CORS_ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+]
 
 
 REST_FRAMEWORK = {
@@ -297,7 +303,7 @@ SIMPLE_JWT = {
     # Long refresh lifetime keeps users signed in like modern social apps.
     "REFRESH_TOKEN_LIFETIME": timedelta(days=int(os.getenv("JWT_REFRESH_DAYS", "365"))),
     "ROTATE_REFRESH_TOKENS": True,
-    "BLACKLIST_AFTER_ROTATION": False,
+    "BLACKLIST_AFTER_ROTATION": True,
 }
 
 
@@ -333,6 +339,11 @@ LOGGING = {
         "django.core.mail": {
             "handlers": ["console"],
             "level": "DEBUG" if DEBUG else "INFO",
+            "propagate": False,
+        },
+        "accounts": {
+            "handlers": ["console"],
+            "level": LOG_LEVEL,
             "propagate": False,
         },
         "services.email_service": {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Test corrected email configuration."""
+"""Test corrected email configuration (moved to scripts to avoid test discovery)."""
 
 import os
 import smtplib

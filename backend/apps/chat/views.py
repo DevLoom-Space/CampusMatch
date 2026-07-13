@@ -9,7 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.parsers import MultiPartParser, FormParser
 from django.conf import settings
-from django.db.models import Count, Q
+from django.db.models import Count, OuterRef, Q, Subquery
 from django.shortcuts import get_object_or_404
 from django.core.files.storage import default_storage
 from django.core.paginator import Paginator
@@ -25,6 +25,7 @@ from discovery.models import Follow
 from payments.utils import has_active_premium
 from profiles.media import get_primary_photo_url
 from .models import Message
+from .models import ChatInboxPreference
 from .models import MessageRequest
 from .models import MessageReaction
 from .permissions import ensure_call_tools_access, ensure_voice_note_access
@@ -37,7 +38,6 @@ from .serializers import (
     MessageReactionSerializer,
     SetMessageReactionSerializer,
 )
-from accounts.models import Notification
 from accounts.services.expo_push import send_expo_push
 from services import create_message_notification
 from .presence import is_user_online
@@ -119,6 +119,63 @@ def _broadcast_chat_event(match_id: str, event: dict):
     async_to_sync(channel_layer.group_send)(f"chat_{match_id}", event)
 
 
+def _mark_match_messages_read(match: Match, user):
+    unread_qs = Message.objects.filter(match=match, is_read=False).exclude(
+        sender=user
+    )
+    read_ids = [
+        str(message_id) for message_id in unread_qs.values_list("id", flat=True)
+    ]
+    if not read_ids:
+        return [], None
+
+    now = timezone.now()
+    unread_qs.update(
+        is_read=True,
+        read_at=now,
+        delivered_at=now,
+    )
+
+    # Opening a chat should clear message notifications for that conversation too.
+    from accounts.models import Notification
+    from services import (
+        broadcast_notification_unread_count,
+        broadcast_notifications_marked_read,
+    )
+
+    notification_ids = [
+        str(notification_id)
+        for notification_id in Notification.objects.filter(
+            recipient=user,
+            notification_type="message",
+            metadata__match_id=str(match.id),
+            is_read=False,
+        ).values_list("id", flat=True)
+    ]
+    notifications = Notification.objects.filter(
+        id__in=notification_ids,
+    )
+    if notification_ids:
+        notifications.update(is_read=True)
+
+    timestamp = now.isoformat()
+    _broadcast_chat_event(
+        str(match.id),
+        {
+            "type": "chat.read",
+            "message_ids": read_ids,
+            "read_at": timestamp,
+            "delivered_at": timestamp,
+        },
+    )
+    if notification_ids:
+        broadcast_notifications_marked_read(user, notification_ids)
+    else:
+        broadcast_notification_unread_count(user)
+
+    return read_ids, now
+
+
 def _get_notification_preview(content: str | None, fallback: str) -> str:
     text = (content or "").strip()
     if not text:
@@ -129,7 +186,9 @@ def _get_notification_preview(content: str | None, fallback: str) -> str:
 def _create_notification(
     *, recipient, actor, notification_type: str, metadata: dict | None = None
 ):
-    notification = Notification.objects.create(
+    from services import create_notification as create_in_app_notification
+
+    notification = create_in_app_notification(
         recipient=recipient,
         actor=actor,
         notification_type=notification_type,
@@ -315,6 +374,82 @@ def _ensure_active_match(user_a, user_b):
         is_active=True,
     )
     return match, True, False
+
+
+def _get_or_create_inbox_preference(user, match: Match):
+    preference, _ = ChatInboxPreference.objects.get_or_create(
+        user=user,
+        match=match,
+        defaults={
+            "is_pinned": False,
+            "pinned_at": None,
+            "is_archived": False,
+            "is_deleted": False,
+        },
+    )
+    return preference
+
+
+def _serialize_inbox_preference(preference: ChatInboxPreference):
+    return {
+        "match_id": str(preference.match_id),
+        "is_pinned": preference.is_pinned,
+        "pinned_at": preference.pinned_at,
+        "is_archived": preference.is_archived,
+        "is_deleted": preference.is_deleted,
+    }
+
+
+def _apply_inbox_action(user, match_ids, action: str):
+    matches = list(
+        Match.objects.filter(
+            id__in=match_ids,
+            is_active=True,
+        )
+    )
+    if not matches:
+        return []
+
+    preference_by_match_id = {
+        str(preference.match_id): preference
+        for preference in ChatInboxPreference.objects.filter(
+            user=user,
+            match_id__in=match_ids,
+        )
+    }
+
+    updated = []
+    now = timezone.now()
+
+    for match in matches:
+        preference = preference_by_match_id.get(str(match.id))
+        if preference is None:
+            preference = ChatInboxPreference(user=user, match=match)
+
+        if action == "pin":
+            preference.is_pinned = True
+            if not preference.pinned_at:
+                preference.pinned_at = now
+        elif action == "unpin":
+            preference.is_pinned = False
+            preference.pinned_at = None
+        elif action == "archive":
+            preference.is_archived = True
+            preference.is_deleted = False
+        elif action == "unarchive":
+            preference.is_archived = False
+        elif action == "delete":
+            preference.is_deleted = True
+            preference.is_archived = False
+            preference.is_pinned = False
+            preference.pinned_at = None
+        else:
+            raise ValueError(f"Unsupported inbox action: {action}")
+
+        preference.save()
+        updated.append(preference)
+
+    return updated
 
 
 def _can_open_direct_chat(sender, recipient, existing_match=None) -> bool:
@@ -734,26 +869,7 @@ class MatchMessagesView(generics.ListAPIView):
         match = self._get_match()
 
         # Mark messages from the other user as read and publish explicit read event.
-        unread_qs = Message.objects.filter(match=match, is_read=False).exclude(
-            sender=user
-        )
-        read_ids = [
-            str(message_id) for message_id in unread_qs.values_list("id", flat=True)
-        ]
-        if read_ids:
-            now = timezone.now()
-            unread_qs.update(
-                is_read=True,
-                read_at=now,
-                delivered_at=now,
-            )
-            _broadcast_chat_event(
-                str(match.id),
-                {
-                    "type": "chat.read",
-                    "message_ids": read_ids,
-                },
-            )
+        _mark_match_messages_read(match, user)
 
         return (
             Message.objects.filter(match=match)
@@ -853,6 +969,26 @@ class MatchMessagesView(generics.ListAPIView):
                 "results": serializer.data,
                 "other_user_typing": other_user_typing,
             }
+        )
+
+
+class MarkMatchMessagesReadView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, match_id):
+        match = get_object_or_404(Match, id=match_id, is_active=True)
+        if not user_in_match(request.user, match):
+            raise PermissionDenied("You are not part of this match.")
+
+        read_ids, read_at = _mark_match_messages_read(match, request.user)
+        return Response(
+            {
+                "marked_read": True,
+                "message_ids": read_ids,
+                "read_count": len(read_ids),
+                "read_at": read_at.isoformat() if read_at else None,
+            },
+            status=status.HTTP_200_OK,
         )
 
 
@@ -1332,11 +1468,81 @@ class MyMessageRequestsView(APIView):
         )
 
 
+class ChatInboxBulkActionView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        action = str(request.data.get("action") or "").strip().lower()
+        raw_match_ids = request.data.get("match_ids") or []
+
+        if action not in {"pin", "unpin", "archive", "unarchive", "delete"}:
+            return Response(
+                {"detail": "Unsupported inbox action."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not isinstance(raw_match_ids, list):
+            return Response(
+                {"detail": "match_ids must be a list."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        match_ids = [
+            str(match_id).strip() for match_id in raw_match_ids if str(match_id).strip()
+        ]
+        if not match_ids:
+            return Response(
+                {"detail": "At least one match_id is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        matches = Match.objects.filter(
+            id__in=match_ids,
+            is_active=True,
+        )
+        accessible_match_ids = {
+            str(match_id)
+            for match_id in matches.filter(
+                Q(user1=request.user) | Q(user2=request.user)
+            ).values_list("id", flat=True)
+        }
+
+        missing_ids = [
+            match_id for match_id in match_ids if match_id not in accessible_match_ids
+        ]
+        if missing_ids:
+            return Response(
+                {
+                    "detail": "One or more matches were not found.",
+                    "missing_match_ids": missing_ids,
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        updated_preferences = _apply_inbox_action(request.user, match_ids, action)
+
+        return Response(
+            {
+                "action": action,
+                "match_ids": match_ids,
+                "updated_preferences": [
+                    _serialize_inbox_preference(preference)
+                    for preference in updated_preferences
+                ],
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class ChatUnreadSummaryView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, *args, **kwargs):
         user = request.user
+        inbox_pref_qs = ChatInboxPreference.objects.filter(
+            user=user,
+            match_id=OuterRef("pk"),
+        )
 
         match_rows = list(
             Match.objects.filter(
@@ -1344,10 +1550,17 @@ class ChatUnreadSummaryView(APIView):
                 is_active=True,
             )
             .annotate(
+                inbox_is_deleted_annotated=Subquery(
+                    inbox_pref_qs.values("is_deleted")[:1]
+                ),
                 unread_count_annotated=Count(
                     "messages",
                     filter=Q(messages__is_read=False) & ~Q(messages__sender=user),
-                )
+                ),
+            )
+            .filter(
+                Q(inbox_is_deleted_annotated=False)
+                | Q(inbox_is_deleted_annotated__isnull=True)
             )
             .values("id", "unread_count_annotated")
         )

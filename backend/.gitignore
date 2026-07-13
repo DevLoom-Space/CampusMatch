@@ -11,3 +11,6 @@ __pycache__/
 *.db
 *.bak
 *.swp
+db.sqlite3
+media/
+*.sqlite3

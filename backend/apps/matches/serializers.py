@@ -3,6 +3,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from matches.models import Match
 from profiles.media import get_primary_photo_url
 from chat.models import Message
+from chat.models import ChatInboxPreference
 from chat.presence import is_user_online
 from accounts.privacy import get_matched_user_ids
 from accounts.serializers import PublicPresenceSerializer
@@ -17,6 +18,10 @@ class MatchSerializer(serializers.ModelSerializer):
     last_message_read_at = serializers.SerializerMethodField()
     last_message_delivered_at = serializers.SerializerMethodField()
     unread_count = serializers.SerializerMethodField()
+    inbox_is_pinned = serializers.SerializerMethodField()
+    inbox_pinned_at = serializers.SerializerMethodField()
+    inbox_is_archived = serializers.SerializerMethodField()
+    inbox_is_deleted = serializers.SerializerMethodField()
 
     class Meta:
         model = Match
@@ -32,6 +37,10 @@ class MatchSerializer(serializers.ModelSerializer):
             "last_message_read_at",
             "last_message_delivered_at",
             "unread_count",
+            "inbox_is_pinned",
+            "inbox_pinned_at",
+            "inbox_is_archived",
+            "inbox_is_deleted",
         )
 
     def _get_last_message_obj(self, obj):
@@ -310,3 +319,33 @@ class MatchSerializer(serializers.ModelSerializer):
             .exclude(sender=request.user)
             .count()
         )
+
+    def _get_inbox_pref_value(self, obj, attr_name, default=None):
+        annotated_name = f"{attr_name}_annotated"
+        if hasattr(obj, annotated_name):
+            return getattr(obj, annotated_name)
+
+        request = self.context.get("request")
+        if not request or not request.user.is_authenticated:
+            return default
+
+        preference = ChatInboxPreference.objects.filter(
+            user=request.user,
+            match=obj,
+        ).first()
+        if not preference:
+            return default
+
+        return getattr(preference, attr_name, default)
+
+    def get_inbox_is_pinned(self, obj):
+        return bool(self._get_inbox_pref_value(obj, "is_pinned", False))
+
+    def get_inbox_pinned_at(self, obj):
+        return self._get_inbox_pref_value(obj, "pinned_at", None)
+
+    def get_inbox_is_archived(self, obj):
+        return bool(self._get_inbox_pref_value(obj, "is_archived", False))
+
+    def get_inbox_is_deleted(self, obj):
+        return bool(self._get_inbox_pref_value(obj, "is_deleted", False))

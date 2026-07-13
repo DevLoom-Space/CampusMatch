@@ -1,3 +1,4 @@
+import logging
 import uuid
 from django.db import models
 from django.contrib.auth.models import (
@@ -10,14 +11,28 @@ from django.conf import settings
 
 from .usernames import generate_unique_username, validate_username_value
 
+logger = logging.getLogger(__name__)
+
+
+def normalize_email_value(email):
+    return (email or "").strip().lower() or None
+
 
 class UserManager(BaseUserManager):
     def create_user(self, email=None, phone=None, password=None, **extra_fields):
+        if email:
+            raw_email = email
+            normalized_email = normalize_email_value(email)
+            email = self.normalize_email(normalized_email) if normalized_email else None
+            if raw_email != email:
+                logger.debug(
+                    "Normalizing user email before create_user raw_email=%r normalized_email=%r",
+                    raw_email,
+                    email,
+                )
+
         if not email and not phone:
             raise ValueError("User must have either email or phone.")
-
-        if email:
-            email = self.normalize_email(email)
 
         requested_username = extra_fields.pop("username", None)
         if requested_username:
@@ -144,6 +159,16 @@ class User(AbstractBaseUser, PermissionsMixin):
         return self.username or self.email or self.phone or str(self.id)
 
     def save(self, *args, **kwargs):
+        if self.email:
+            raw_email = self.email
+            self.email = normalize_email_value(self.email)
+            if raw_email != self.email:
+                logger.debug(
+                    "Normalizing user email before save user_id=%s raw_email=%r normalized_email=%r",
+                    self.pk,
+                    raw_email,
+                    self.email,
+                )
         if self.campus_email:
             self.campus_email = self.campus_email.strip().lower() or None
         super().save(*args, **kwargs)
@@ -214,6 +239,7 @@ class Notification(models.Model):
         ("post_comment", "Post Comment"),
         ("comment_like", "Comment Like"),
         ("profile_visit", "Profile Visit"),
+        ("profile_nudge", "Profile Nudge"),
         ("story_liked", "Story Liked"),
         ("started_following", "Started Following"),
     ]

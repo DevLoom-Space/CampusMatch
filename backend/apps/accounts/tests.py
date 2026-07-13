@@ -34,6 +34,67 @@ from stories.models import Story
 User = get_user_model()
 
 
+@override_settings(
+    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    DEBUG=True,
+)
+class RegisterEmailNormalizationTests(APITestCase):
+    def test_signup_rejects_existing_email_case_insensitively(self):
+        User.objects.create_user(
+            email="erick@gmail.com",
+            password="password123",
+        )
+
+        response = self.client.post(
+            "/api/auth/register/",
+            {"email": "Erick@gmail.com", "password": "password123"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("email", response.data)
+        self.assertIn("already exists", str(response.data["email"]).lower())
+        self.assertEqual(User.objects.filter(email__iexact="erick@gmail.com").count(), 1)
+
+    def test_signup_rejects_existing_email_with_trailing_space(self):
+        User.objects.create_user(
+            email="erick@gmail.com",
+            password="password123",
+        )
+
+        response = self.client.post(
+            "/api/auth/register/",
+            {"email": "erick@gmail.com ", "password": "password123"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("email", response.data)
+        self.assertIn("already exists", str(response.data["email"]).lower())
+        self.assertEqual(User.objects.filter(email__iexact="erick@gmail.com").count(), 1)
+
+    def test_signup_saves_completely_new_email_normalized(self):
+        response = self.client.post(
+            "/api/auth/register/",
+            {"email": " New.Student@Example.COM ", "password": "password123"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        user = User.objects.get(email="new.student@example.com")
+        self.assertEqual(user.email, "new.student@example.com")
+        self.assertFalse(User.objects.filter(email__contains=" ").exists())
+
+    def test_create_user_trims_and_lowercases_email_before_saving(self):
+        user = User.objects.create_user(
+            email=" Direct.User@Example.COM ",
+            password="password123",
+        )
+
+        self.assertEqual(user.email, "direct.user@example.com")
+        self.assertTrue(User.objects.filter(email="direct.user@example.com").exists())
+
+
 class NotificationProfileLikeTests(APITestCase):
     def setUp(self):
         self.recipient = User.objects.create_user(

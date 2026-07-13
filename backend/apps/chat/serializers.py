@@ -4,17 +4,22 @@ from .models import Message, MessageRequest, MessageReaction
 from payments.utils import has_active_premium
 from profiles.models import Profile
 from profiles.media import get_primary_photo_url
+from utils.upload_validation import validate_chat_upload
 
 
 class ChatUploadSerializer(serializers.Serializer):
     file = serializers.FileField()
 
+    def validate_file(self, value):
+        validate_chat_upload(value)
+        return value
+
 
 class MessageSerializer(serializers.ModelSerializer):
     file = serializers.SerializerMethodField()
     file_url = serializers.SerializerMethodField()
-    sender_id = serializers.SerializerMethodField()
-    match = serializers.SerializerMethodField()
+    sender_id = serializers.UUIDField(read_only=True)
+    match = serializers.CharField(source="match_id", read_only=True)
     is_read = serializers.SerializerMethodField()
     is_mine = serializers.SerializerMethodField()
     reply_to = serializers.SerializerMethodField()
@@ -51,12 +56,6 @@ class MessageSerializer(serializers.ModelSerializer):
             "created_at",
         )
         read_only_fields = ("id", "match", "sender_id", "is_read", "created_at")
-
-    def get_sender_id(self, obj):
-        return str(obj.sender_id)
-
-    def get_match(self, obj):
-        return str(obj.match_id)
 
     def _resolve_absolute_file_url(self, obj):
         raw = (obj.file_url or "").strip()
@@ -205,9 +204,9 @@ class SendMessageSerializer(serializers.Serializer):
 class MessageRequestSerializer(serializers.ModelSerializer):
     file = serializers.SerializerMethodField()
     file_url = serializers.SerializerMethodField()
-    sender_id = serializers.SerializerMethodField()
-    recipient_id = serializers.SerializerMethodField()
-    match = serializers.SerializerMethodField()
+    sender_id = serializers.UUIDField(read_only=True)
+    recipient_id = serializers.UUIDField(read_only=True)
+    match = serializers.CharField(source="match_id", read_only=True)
     sender_name = serializers.SerializerMethodField()
     sender_primary_photo = serializers.SerializerMethodField()
     recipient_name = serializers.SerializerMethodField()
@@ -239,12 +238,6 @@ class MessageRequestSerializer(serializers.ModelSerializer):
         )
         read_only_fields = fields
 
-    def get_sender_id(self, obj):
-        return str(obj.sender_id)
-
-    def get_match(self, obj):
-        return str(obj.match_id) if obj.match_id else None
-
     def _resolve_absolute_file_url(self, obj):
         raw = (obj.file_url or "").strip()
         if not raw:
@@ -263,9 +256,6 @@ class MessageRequestSerializer(serializers.ModelSerializer):
 
     def get_file_url(self, obj):
         return self._resolve_absolute_file_url(obj)
-
-    def get_recipient_id(self, obj):
-        return str(obj.recipient_id)
 
     def _get_user_profile(self, user):
         profile_cache = self.context.setdefault("_message_request_profile_cache", {})
@@ -327,19 +317,13 @@ class MessageRequestSerializer(serializers.ModelSerializer):
 
 
 class MessageReactionSerializer(serializers.ModelSerializer):
-    user_id = serializers.SerializerMethodField()
-    message = serializers.SerializerMethodField()
+    user_id = serializers.CharField(read_only=True)
+    message = serializers.CharField(source="message_id", read_only=True)
 
     class Meta:
         model = MessageReaction
         fields = ("id", "message", "user_id", "emoji", "created_at")
         read_only_fields = ("id", "message", "user_id", "created_at")
-
-    def get_user_id(self, obj):
-        return str(obj.user_id)
-
-    def get_message(self, obj):
-        return str(obj.message_id)
 
 
 class SetMessageReactionSerializer(serializers.Serializer):

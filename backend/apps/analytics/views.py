@@ -1,11 +1,11 @@
 from datetime import timedelta
-from django.utils import timezone
-from django.db.models import Sum, Count, Q
-from rest_framework.views import APIView
-from rest_framework.permissions import IsAdminUser
-from rest_framework.response import Response
 
 from django.contrib.auth import get_user_model
+from django.db.models import Count, Q, Sum
+from django.utils import timezone
+from rest_framework.permissions import IsAdminUser
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from payments.models import BoostPurchase, PaymentTransaction
 from referrals.models import Referral
@@ -16,16 +16,16 @@ from campuses.models import Campus
 User = get_user_model()
 
 
-def _range_start(days: int):
-    return timezone.now() - timedelta(days=days)
-
-
 class AnalyticsOverviewView(APIView):
     """
     Admin-only analytics overview.
     """
 
     permission_classes = [IsAdminUser]
+
+    @staticmethod
+    def _range_start(days):
+        return timezone.now() - timedelta(days=days)
 
     def get(self, request):
         now = timezone.now()
@@ -34,8 +34,8 @@ class AnalyticsOverviewView(APIView):
         # Users
         # -------------------
         total_users = User.objects.count()
-        new_7d = User.objects.filter(date_joined__gte=_range_start(7)).count()
-        new_30d = User.objects.filter(date_joined__gte=_range_start(30)).count()
+        new_7d = User.objects.filter(date_joined__gte=self._range_start(7)).count()
+        new_30d = User.objects.filter(date_joined__gte=self._range_start(30)).count()
 
         verified_users = User.objects.filter(is_verified=True).count()
 
@@ -52,14 +52,14 @@ class AnalyticsOverviewView(APIView):
         # Revenue (KES)
         # -------------------
         boost_rev_7d = (
-            BoostPurchase.objects.filter(purchased_at__gte=_range_start(7)).aggregate(
+            BoostPurchase.objects.filter(purchased_at__gte=self._range_start(7)).aggregate(
                 s=Sum("amount")
             )["s"]
             or 0
         )
 
         boost_rev_30d = (
-            BoostPurchase.objects.filter(purchased_at__gte=_range_start(30)).aggregate(
+            BoostPurchase.objects.filter(purchased_at__gte=self._range_start(30)).aggregate(
                 s=Sum("amount")
             )["s"]
             or 0
@@ -68,7 +68,7 @@ class AnalyticsOverviewView(APIView):
         subs_rev_7d = (
             PaymentTransaction.objects.filter(
                 status=PaymentTransaction.STATUS_SUCCESS,
-                created_at__gte=_range_start(7),
+                created_at__gte=self._range_start(7),
             ).aggregate(s=Sum("amount"))["s"]
             or 0
         )
@@ -76,7 +76,7 @@ class AnalyticsOverviewView(APIView):
         subs_rev_30d = (
             PaymentTransaction.objects.filter(
                 status=PaymentTransaction.STATUS_SUCCESS,
-                created_at__gte=_range_start(30),
+                created_at__gte=self._range_start(30),
             ).aggregate(s=Sum("amount"))["s"]
             or 0
         )
@@ -84,15 +84,15 @@ class AnalyticsOverviewView(APIView):
         # -------------------
         # Engagement
         # -------------------
-        matches_7d = Match.objects.filter(created_at__gte=_range_start(7)).count()
-        matches_30d = Match.objects.filter(created_at__gte=_range_start(30)).count()
+        matches_7d = Match.objects.filter(created_at__gte=self._range_start(7)).count()
+        matches_30d = Match.objects.filter(created_at__gte=self._range_start(30)).count()
 
-        messages_7d = Message.objects.filter(created_at__gte=_range_start(7)).count()
-        messages_30d = Message.objects.filter(created_at__gte=_range_start(30)).count()
+        messages_7d = Message.objects.filter(created_at__gte=self._range_start(7)).count()
+        messages_30d = Message.objects.filter(created_at__gte=self._range_start(30)).count()
 
-        referrals_7d = Referral.objects.filter(created_at__gte=_range_start(7)).count()
+        referrals_7d = Referral.objects.filter(created_at__gte=self._range_start(7)).count()
         referrals_30d = Referral.objects.filter(
-            created_at__gte=_range_start(30)
+            created_at__gte=self._range_start(30)
         ).count()
 
         # -------------------

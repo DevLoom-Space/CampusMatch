@@ -1,4 +1,5 @@
 from django.shortcuts import get_object_or_404
+from django.conf import settings
 
 from rest_framework import generics, status
 from rest_framework.exceptions import PermissionDenied
@@ -63,8 +64,9 @@ class RegisterView(generics.CreateAPIView):
                     "resend_after_seconds"
                 ),
                 "delivery_mode": verification_payload.get("delivery_mode"),
-                "debug_code": verification_payload.get("debug_code"),
             }
+            if settings.DEBUG and "console.EmailBackend" in settings.EMAIL_BACKEND:
+                payload["debug_code"] = verification_payload.get("debug_code")
         else:
             payload = {
                 **payload,
@@ -120,7 +122,12 @@ class VerifySchoolEmailView(generics.GenericAPIView):
                 "expires_in_seconds": payload["expires_in_seconds"],
                 "resend_after_seconds": payload.get("resend_after_seconds", 30),
                 "delivery_mode": payload.get("delivery_mode", "email"),
-                "debug_code": payload.get("debug_code"),
+                **(
+                    {"debug_code": payload.get("debug_code")}
+                    if settings.DEBUG
+                    and "console.EmailBackend" in settings.EMAIL_BACKEND
+                    else {}
+                ),
             },
             status=status.HTTP_200_OK,
         )
@@ -168,7 +175,12 @@ class RequestPasswordResetView(generics.GenericAPIView):
                 "expires_in_seconds": payload["expires_in_seconds"],
                 "resend_after_seconds": payload["resend_after_seconds"],
                 "delivery_mode": payload["delivery_mode"],
-                "debug_code": payload.get("debug_code"),
+                **(
+                    {"debug_code": payload.get("debug_code")}
+                    if settings.DEBUG
+                    and "console.EmailBackend" in settings.EMAIL_BACKEND
+                    else {}
+                ),
             },
             status=status.HTTP_200_OK,
         )
@@ -442,10 +454,16 @@ class MarkNotificationsReadView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        Notification.objects.filter(recipient=request.user, is_read=False).update(
-            is_read=True
+        from services import mark_notifications_read_for_user
+
+        notification_ids = mark_notifications_read_for_user(request.user)
+        return Response(
+            {
+                "marked_read": True,
+                "notification_ids": notification_ids,
+                "read_count": len(notification_ids),
+            }
         )
-        return Response({"marked_read": True})
 
 
 class DeleteNotificationView(APIView):
@@ -458,6 +476,9 @@ class DeleteNotificationView(APIView):
             Notification, id=notification_id, recipient=request.user
         )
         notification.delete()
+        from services import broadcast_notification_deleted
+
+        broadcast_notification_deleted(request.user, str(notification_id))
         return Response({"deleted": True}, status=status.HTTP_200_OK)
 
 
@@ -468,6 +489,10 @@ class ClearAllNotificationsView(APIView):
 
     def delete(self, request):
         deleted_count, _ = Notification.objects.filter(recipient=request.user).delete()
+        if deleted_count:
+            from services import broadcast_notifications_cleared
+
+            broadcast_notifications_cleared(request.user)
         return Response({"deleted_count": deleted_count}, status=status.HTTP_200_OK)
 
 

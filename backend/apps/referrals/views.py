@@ -1,17 +1,17 @@
-import secrets
-import string
-from django.utils import timezone
-from rest_framework.views import APIView
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.response import Response
+from datetime import timedelta
 from urllib.parse import quote
 
-from .models import ReferralCode, Referral
-from .serializers import MyReferralSerializer
+import secrets
+import string
 
-from datetime import timedelta
+from django.utils import timezone
 from rest_framework.exceptions import ValidationError
-from .serializers import ApplyReferralSerializer
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from .models import Referral, ReferralCode
+from .serializers import ApplyReferralSerializer, MyReferralSerializer
 
 
 TARGET = 3
@@ -19,21 +19,23 @@ REWARD_HOURS = 24
 REFERRAL_DEEP_LINK_BASE = "campusmatch://signup"
 
 
-def _generate_referral_code(length=10):
-    alphabet = string.ascii_uppercase + string.digits
-    return "".join(secrets.choice(alphabet) for _ in range(length))
+class ReferralCodeService:
+    @staticmethod
+    def generate_referral_code(length: int = 10):
+        alphabet = string.ascii_uppercase + string.digits
+        return "".join(secrets.choice(alphabet) for _ in range(length))
 
+    @classmethod
+    def get_or_create_for_user(cls, user):
+        existing = ReferralCode.objects.filter(user=user).first()
+        if existing:
+            return existing
 
-def _get_or_create_referral_code_for_user(user):
-    existing = ReferralCode.objects.filter(user=user).first()
-    if existing:
-        return existing
+        code = cls.generate_referral_code()
+        while ReferralCode.objects.filter(code=code).exists():
+            code = cls.generate_referral_code()
 
-    code = _generate_referral_code()
-    while ReferralCode.objects.filter(code=code).exists():
-        code = _generate_referral_code()
-
-    return ReferralCode.objects.create(user=user, code=code)
+        return ReferralCode.objects.create(user=user, code=code)
 
 
 class MyReferralView(APIView):
@@ -42,7 +44,7 @@ class MyReferralView(APIView):
     def get(self, request):
         user = request.user
 
-        ref_code = _get_or_create_referral_code_for_user(user)
+        ref_code = ReferralCodeService.get_or_create_for_user(user)
         code = ref_code.code
 
         referrals_count = Referral.objects.filter(referrer=user).count()
@@ -71,9 +73,8 @@ class MyReferralView(APIView):
         }
 
         return Response(MyReferralSerializer(payload).data)
-    
-    
-    
+
+
 class ApplyReferralCodeView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -96,9 +97,9 @@ class ApplyReferralCodeView(APIView):
         if referrer_code.user_id == user.id:
             raise ValidationError("You cannot use your own referral code.")
 
-        ref_obj, created = Referral.objects.get_or_create(
+        _, created = Referral.objects.get_or_create(
             referrer=referrer_code.user,
-            referred_user=user
+            referred_user=user,
         )
 
         if not created:
