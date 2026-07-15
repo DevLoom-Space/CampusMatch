@@ -1,0 +1,83 @@
+# ===========================
+# Dependencies
+# ===========================
+node_modules/
+
+# ===========================
+# Expo
+# ===========================
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Expo logs
+*.log
+expo-*.log
+
+# ===========================
+# Native build folders
+# ===========================
+android/
+ios/
+
+# Native signing files
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# ===========================
+# Metro
+# ===========================
+.metro-health-check*
+
+# ===========================
+# Environment files
+# ===========================
+.env
+.env.local
+.env.*.local
+
+# ===========================
+# Firebase
+# ===========================
+google-services.json
+GoogleService-Info.plist
+
+# ===========================
+# TypeScript
+# ===========================
+*.tsbuildinfo
+
+# ===========================
+# Debug logs
+# ===========================
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ===========================
+# OS files
+# ===========================
+.DS_Store
+Thumbs.db
+
+# ===========================
+# VS Code (keep workspace settings local)
+# ===========================
+.vscode/
+
+# ===========================
+# Miscellaneous
+# ===========================
+.kotlin/
+*.orig
+*.orig.*
+*.pem
+
+# Example app (if present)
+app-example/
