@@ -79,7 +79,9 @@
       "@config-plugins/react-native-webrtc",
       "expo-audio",
       "expo-video",
-      "expo-asset"
+      "expo-asset",
+      "expo-font",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true,
