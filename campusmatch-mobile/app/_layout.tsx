@@ -13,55 +13,46 @@ import Constants from "expo-constants";
 import { LinearGradient } from "expo-linear-gradient";
 import {
   QueryClientProvider,
-  focusManager,
   useQueryClient,
 } from "@tanstack/react-query";
 import { saveExpoPushToken } from "@/src/api/auth";
-import { sendCallSignal } from "@/src/api/chat";
+import { useAuthStateReset } from "@/src/hooks/use-auth-state-reset";
 import { useNotificationBadgeStore } from "@/src/notifications/notification-badge-store";
+
+import {
+  getErrorMessage,
+  isFirebaseInitializationError,
+  wait,
+} from "@/src/utils/errors";
+
 import { NotificationProvider } from "@/src/notifications/notification-context";
 import { useChatUnreadStore } from "@/src/chat/chat-unread-store";
 import { useAuthStore } from "@/src/api/store/authStore";
+import { useAppStateSync } from "@/src/hooks/use-app-state-sync";
 import { queryClient } from "@/src/query/client";
+import { PUSH_CONFIG } from "@/src/config/notifications";
 import {
   DYNAMIC_MESH_BOTTOM_RIGHT,
   DYNAMIC_MESH_TOP_LEFT,
   DYNAMIC_MESH_TOP_LEFT_STRONG,
   DYNAMIC_MESH_MID,
 } from "@/constants/palette";
-import { clearChatApiCaches } from "@/src/api/chat";
+import {
+  sendCallSignal,
+  clearChatApiCaches,
+} from "@/src/api/chat";
 import { invalidateDiscoveryFeedCache } from "@/src/api/discovery";
 import { clearPeopleSearchCache } from "@/src/api/search";
 import { invalidatePostFeedCache, preloadProfileTimelinePosts } from "@/src/api/posts";
 import { clearProfilePostsCache } from "@/src/profile-view/use-profile-posts";
 
-const PUSH_TOKEN_RETRY_DELAY_MS = 1200;
-const PUSH_CHAT_NAV_DEDUPE_WINDOW_MS = 1500;
-const PUSH_CALL_NAV_DEDUPE_WINDOW_MS = 3000;
+const PUSH_TOKEN_RETRY_DELAY_MS = PUSH_CONFIG.RETRY_DELAY_MS;
+const PUSH_CHAT_NAV_DEDUPE_WINDOW_MS =
+  PUSH_CONFIG.CHAT_NAVIGATION_DEDUPE_MS;
+const PUSH_CALL_NAV_DEDUPE_WINDOW_MS =
+  PUSH_CONFIG.CALL_NAVIGATION_DEDUPE_MS;
 
-function getErrorMessage(error: unknown): string {
-  if (error instanceof Error && error.message) {
-    return error.message;
-  }
 
-  if (typeof error === "string") {
-    return error;
-  }
-
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return String(error);
-  }
-}
-
-function isFirebaseInitializationError(error: unknown): boolean {
-  return /default firebaseapp is not initialized/i.test(getErrorMessage(error));
-}
-
-function wait(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function getOpenChatMatchIdFromPath(pathname: string) {
   if (!pathname.startsWith("/chat-thread/")) {
@@ -126,7 +117,6 @@ function RootLayoutInner() {
   );
 
   const pathnameRef = useRef(pathname);
-  const previousUserIdRef = useRef<string | null>(null);
   const appStateRef = useRef(AppState.currentState);
   const lastChatPushNavigationRef = useRef<{
     matchId: string;
@@ -142,26 +132,13 @@ function RootLayoutInner() {
     await refreshNotificationUnread(authUserId);
   }, [authUserId, refreshNotificationUnread]);
 
-  const resetAuthScopedState = useCallback(() => {
-    lastChatPushNavigationRef.current = null;
-    lastIncomingCallNavigationRef.current = null;
+  useAuthStateReset(
+  refreshNotifications,
+  refreshChatUnread
+);
 
-    clearNotificationState();
-    clearChatUnreadState("auth_reset");
 
-    clearChatApiCaches();
-    invalidateDiscoveryFeedCache();
-    clearPeopleSearchCache();
-    invalidatePostFeedCache();
-    clearProfilePostsCache();
 
-    void queryClientInstance.cancelQueries();
-    queryClientInstance.clear();
-  }, [clearChatUnreadState, clearNotificationState, queryClientInstance]);
-
-  useEffect(() => {
-    pathnameRef.current = pathname;
-  }, [pathname]);
 
   const isChatThreadVisible = useCallback((matchId: string) => {
     const safeMatchId = String(matchId || "").trim();
@@ -217,48 +194,15 @@ function RootLayoutInner() {
     return true;
   }, [clearChatUnread, router]);
 
-  useEffect(() => {
-    const subscription = AppState.addEventListener("change", (status) => {
-      appStateRef.current = status;
-      focusManager.setFocused(status === "active");
-      if (status === "active" && hasHydrated && accessToken && authUserId) {
-        void refreshNotifications("app_active");
-        void refreshChatUnread(authUserId, "app_resume");
-      }
-    });
+  useAppStateSync({
+  appStateRef,
+  hasHydrated,
+  accessToken,
+  authUserId,
+  refreshNotifications,
+  refreshChatUnread,
+});
 
-    return () => {
-      subscription.remove();
-    };
-  }, [accessToken, authUserId, hasHydrated, refreshChatUnread, refreshNotifications]);
-
-  useEffect(() => {
-    if (!hasHydrated) return;
-
-    const previous = previousUserIdRef.current;
-    const switchedUsers = previous && previous !== authUserId;
-    const loggedOut = previous && !authUserId;
-
-    if (switchedUsers || loggedOut) {
-      void resetAuthScopedState();
-    }
-
-    if (authUserId && previous !== authUserId) {
-      void refreshNotifications("user_change");
-      void refreshChatUnread(authUserId, "user_change");
-    }
-
-    previousUserIdRef.current = authUserId;
-  }, [
-    authUserId,
-    clearChatUnreadState,
-    clearNotificationState,
-    hasHydrated,
-    queryClientInstance,
-    resetAuthScopedState,
-    refreshChatUnread,
-    refreshNotifications,
-  ]);
 
   useEffect(() => {
     if (!hasHydrated || !authUserId) return;
