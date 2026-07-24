@@ -77,7 +77,7 @@ function SuggestedPersonCard({ item }: { item: SuggestedProfile }) {
         }}
       >
         <Image
-          source={item.primary_photo ? { uri: item.primary_photo } : require("@/assets/images/icon.png")}
+          source={item.primary_photo ? { uri: item.primary_photo } : require("@/assets/branding/icon.png")}
           style={styles.avatar}
         />
 

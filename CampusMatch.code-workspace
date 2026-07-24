@@ -1,0 +1,30 @@
+{
+    "folders": [
+        {
+            "path": "."
+        }
+    ],
+    "settings": {
+        "files.exclude": {
+            "**/__pycache__": true,
+            "**/.pytest_cache": true,
+            "**/.mypy_cache": true,
+            "**/.ruff_cache": true,
+            "**/.expo": true
+        },
+
+        "search.exclude": {
+            "**/node_modules": true,
+            "**/__pycache__": true,
+            "**/media": true
+        },
+
+        "editor.formatOnSave": true,
+
+        "python.analysis.typeCheckingMode": "basic",
+
+        "files.trimTrailingWhitespace": true,
+
+        "files.insertFinalNewline": true
+    }
+}

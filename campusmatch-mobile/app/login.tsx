@@ -29,7 +29,7 @@ import { loginUser } from "../src/api/auth";
 import { getProfile, isProfileSetupComplete } from "../src/api/profile";
 import { useAuthStore } from "@/src/api/store/authStore";
 
-const APP_LOGO_SOURCE = require("@/assets/images/campusmatch-logo.png");
+const APP_LOGO_SOURCE = require("@/assets/branding/logo.png");
 
 const COLORS = {
   primary: "#8D6AD9",

@@ -24,8 +24,7 @@ import { AuroraBackground } from "@/components/ui/aurora-background";
 import { THEME_BG } from "@/constants/palette";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const APP_LOGO_SOURCE = require("@/assets/images/campusmatch-logo.png");
-
+const APP_LOGO_SOURCE = require("@/assets/branding/logo.png");
 const COLORS = {
   primary: "#8D6AD9",
   secondary: "#6E5A88",

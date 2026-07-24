@@ -23,11 +23,11 @@ import { confirmPasswordReset } from "@/src/api/auth";
 import { AuroraBackground } from "@/components/ui/aurora-background";
 import { THEME_BG } from "@/constants/palette";
 
-const APP_LOGO_SOURCE = require("@/assets/images/campusmatch-logo.png");
+const APP_LOGO_SOURCE = require("@/assets/branding/logo.png");
 
 const COLORS = {
   primary: "#8D6AD9",
-  secondary: "#6E5A88",
+  secondary: "#6E5A88",   
   white: "#FFFFFF",
   textStrong: "#29182F",
   textMuted: "#6B5F77",

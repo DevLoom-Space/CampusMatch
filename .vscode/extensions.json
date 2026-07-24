@@ -1,10 +1,19 @@
 {
   "recommendations": [
+    "ms-python.python",
+    "ms-python.vscode-pylance",
+    "ms-python.black-formatter",
+    "christian-kohler.npm-intellisense",
+    "ms-vscode.powershell",
+    "ms-azuretools.vscode-containers",
+    "openai.chatgpt"
+  ],
+  "unwantedRecommendations": [
     "vscjava.vscode-java-pack",
     "vscjava.vscode-gradle",
     "vscjava.vscode-maven",
-    "redhat.java",
-    "kiwigrid.android-studio-keymap"
-  ],
-  "unwantedRecommendations": []
+    "redhat.java"
+  ]
 }
+
+

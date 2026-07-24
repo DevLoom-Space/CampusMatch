@@ -44,7 +44,7 @@ const COLORS = {
   surface: "rgba(255,255,255,0.96)",
 };
 
-const APP_LOGO_SOURCE = require("@/assets/images/campusmatch-logo.png");
+const APP_LOGO_SOURCE = require("@/assets/branding/logo.png");
 
 const GOOGLE_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || "";
 const GOOGLE_ANDROID_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || "";
