@@ -62,6 +62,8 @@ type PublicProfile = {
   is_following?: boolean;
   is_verified?: boolean;
   is_premium?: boolean;
+  followers_count?: number;
+  following_count?: number;
   primary_photo?: string | null;
   photos?: ({ image_url?: string | null } | string)[];
   mutual_count?: number;
@@ -84,7 +86,7 @@ function getProfilePhotos(profile: PublicProfile | null) {
   return [];
 }
 
-const AnimatedFlatList = Animated.createAnimatedComponent(FlatList) as typeof FlatList;
+const AnimatedFlatList = Animated.createAnimatedComponent(FlatList) as unknown as typeof FlatList;
 
 export function ProfileViewScreen({
   userId,
@@ -211,7 +213,7 @@ export function ProfileViewScreen({
     : undefined;
 
   const [activeTimelineTab, setActiveTimelineTab] = useState<ProfileTimelineTab>("posts");
-  const listRef = useRef<FlatList<Post | { kind: "tabs" }> | null>(null);
+  const listRef = useRef<FlatList<any> | null>(null);
   const engagementByPostId = usePostEngagementStore((state) => state.engagementByPostId);
   const setPostEngagement = usePostEngagementStore((state) => state.setPostEngagement);
   const setPostLikeBusy = usePostEngagementStore((state) => state.setPostLikeBusy);

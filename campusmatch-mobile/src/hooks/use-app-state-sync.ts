@@ -1,9 +1,8 @@
-import { useEffect, RefObject } from "react";
+import { useEffect, useRef } from "react";
 import { AppStateStatus, AppState } from "react-native";
 import { focusManager } from "@tanstack/react-query";
 
 type Params = {
-  appStateRef: RefObject<AppStateStatus>;
   hasHydrated: boolean;
   accessToken: string | null;
   authUserId: string | null;
@@ -16,13 +15,14 @@ type Params = {
 };
 
 export function useAppStateSync({
-  appStateRef,
   hasHydrated,
   accessToken,
   authUserId,
   refreshNotifications,
   refreshChatUnread,
 }: Params) {
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (status) => {
       appStateRef.current = status;
@@ -49,4 +49,6 @@ export function useAppStateSync({
     refreshNotifications,
     appStateRef,
   ]);
+
+  return appStateRef;
 }

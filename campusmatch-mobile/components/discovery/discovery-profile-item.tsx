@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { MaterialIcons } from "@expo/vector-icons";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Image as ExpoImage } from "expo-image";
@@ -51,6 +51,10 @@ const LAYERED_CARD_SHADOW = {
   elevation: 3,
 } as const;
 
+// Above this count, individual dots become too small/cramped to tap or
+// read meaningfully, so we switch to a compact "n / total" indicator.
+const MAX_VISIBLE_DOTS = 8;
+
 function getProfilePhotos(profile: DiscoveryProfileItemData): string[] {
   const fromPhotos = (profile.photos || [])
     .map((item) => (typeof item === "string" ? item : item?.image_url || ""))
@@ -84,6 +88,16 @@ function DiscoveryProfileItemComponent({
 }: DiscoveryProfileItemProps) {
   const photos = useMemo(() => getProfilePhotos(profile), [profile]);
   const [photoIndex, setPhotoIndex] = useState(0);
+
+  // Fix: if this component instance gets reused for a different profile
+  // (list virtualization / key reuse), a leftover photoIndex from the
+  // previous profile can point past the new profile's photo array,
+  // silently showing the wrong photo or the fallback icon. Reset
+  // whenever the underlying profile changes.
+  useEffect(() => {
+    setPhotoIndex(0);
+  }, [profile.id]);
+
   const follow = useFollowState(profile.user_id, !!profile.is_following);
   const imageHeight = useMemo(() => {
     const preferred = Math.round(viewportHeight * 0.54);
@@ -91,10 +105,16 @@ function DiscoveryProfileItemComponent({
   }, [viewportHeight]);
 
   const headline = typeof profile.age === "number" ? `${profile.full_name}, ${profile.age}` : profile.full_name;
+  const showCompactCounter = photos.length > MAX_VISIBLE_DOTS;
 
   return (
     <View style={styles.root}>
-      <Pressable style={[styles.imageWrap, { height: imageHeight }]} onPress={onOpenProfile}>
+      <Pressable
+        style={[styles.imageWrap, { height: imageHeight }]}
+        onPress={onOpenProfile}
+        accessibilityRole="button"
+        accessibilityLabel={`View ${profile.full_name}'s profile`}
+      >
         {photos[photoIndex] ? (
           <ExpoImage
             source={{ uri: photos[photoIndex] }}
@@ -103,6 +123,7 @@ function DiscoveryProfileItemComponent({
             cachePolicy="memory-disk"
             priority="high"
             transition={120}
+            accessibilityLabel={`Photo of ${profile.full_name}`}
           />
         ) : (
           <View style={styles.imageFallback}>
@@ -114,25 +135,44 @@ function DiscoveryProfileItemComponent({
           <>
             <Pressable
               style={styles.imageTapLeft}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Previous photo"
               onPress={() => setPhotoIndex((curr) => (curr - 1 + photos.length) % photos.length)}
             />
             <Pressable
               style={styles.imageTapRight}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Next photo"
               onPress={() => setPhotoIndex((curr) => (curr + 1) % photos.length)}
             />
-            <View style={styles.imageDotsRow}>
-              {photos.map((_, idx) => (
-                <View
-                  key={`${profile.user_id}-dot-${idx}`}
-                  style={[styles.imageDot, idx === photoIndex && styles.imageDotActive]}
-                />
-              ))}
-            </View>
+            {showCompactCounter ? (
+              <View style={styles.imageCounterPill} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                <Text style={styles.imageCounterText}>
+                  {photoIndex + 1}/{photos.length}
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.imageDotsRow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                {photos.map((_, idx) => (
+                  <View
+                    key={`${profile.user_id}-dot-${idx}`}
+                    style={[styles.imageDot, idx === photoIndex && styles.imageDotActive]}
+                  />
+                ))}
+              </View>
+            )}
           </>
         ) : null}
 
         {feedback ? (
-          <View style={styles.feedbackIconWrap}>
+          <View
+            style={[
+              styles.feedbackIconWrap,
+              feedback === "pass" ? styles.feedbackIconWrapPass : styles.feedbackIconWrapLike,
+            ]}
+          >
             <MaterialIcons
               name={feedback === "like" ? "favorite" : "close"}
               size={48}
@@ -251,13 +291,32 @@ const styles = StyleSheet.create({
   imageDotActive: {
     backgroundColor: "#FFFFFF",
   },
+  imageCounterPill: {
+    position: "absolute",
+    top: 10,
+    alignSelf: "center",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: "rgba(0,0,0,0.35)",
+  },
+  imageCounterText: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontWeight: "700",
+  },
   feedbackIconWrap: {
     position: "absolute",
     alignSelf: "center",
     top: "40%",
     borderRadius: 999,
     padding: 8,
+  },
+  feedbackIconWrapLike: {
     backgroundColor: "rgba(244,95,122,0.42)",
+  },
+  feedbackIconWrapPass: {
+    backgroundColor: "rgba(30,30,34,0.5)",
   },
   detailsWrap: {
     backgroundColor: "#FFFFFF",

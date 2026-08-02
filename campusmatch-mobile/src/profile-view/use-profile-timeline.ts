@@ -135,6 +135,7 @@ export function useProfileTimelinePosts(
       hasMore,
       loadMore,
       refresh,
+      refetch: refresh,
       reset,
       setPosts,
     }),

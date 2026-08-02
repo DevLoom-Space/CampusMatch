@@ -40,6 +40,8 @@ export const useDiscoveryProfileActionsStore = create<DiscoveryDecisionStore>((s
         ...state.decisionsByUserId,
         [userId]: decision,
       },
+      // Prune against the real TTL here — this is the only place
+      // recentDecisionsByUserId should shrink.
       recentDecisionsByUserId: {
         ...pruneRecentDecisions(
           state.recentDecisionsByUserId,
@@ -56,6 +58,9 @@ export const useDiscoveryProfileActionsStore = create<DiscoveryDecisionStore>((s
 
   consumeDecisions: () => {
     const pending = get().decisionsByUserId;
+    if (Object.keys(pending).length === 0) {
+      return pending; // nothing to clear, skip the set() and the re-render
+    }
     set((state) => ({
       decisionsByUserId: {},
       recentDecisionsByUserId: pruneRecentDecisions(
@@ -66,19 +71,14 @@ export const useDiscoveryProfileActionsStore = create<DiscoveryDecisionStore>((s
     return pending;
   },
 
+  // Pure read — never writes back to the store. A caller passing a
+  // shorter maxAgeMs than the TTL just gets a narrower view; it can't
+  // accidentally delete still-valid entries.
   getRecentDecisions: (maxAgeMs = RECENT_DISCOVERY_DECISION_TTL_MS) => {
-    const state = get();
     const recentDecisionsByUserId = pruneRecentDecisions(
-      state.recentDecisionsByUserId,
+      get().recentDecisionsByUserId,
       maxAgeMs
     );
-
-    if (
-      Object.keys(recentDecisionsByUserId).length !==
-      Object.keys(state.recentDecisionsByUserId).length
-    ) {
-      set({ recentDecisionsByUserId });
-    }
 
     return Object.fromEntries(
       Object.entries(recentDecisionsByUserId).map(([userId, entry]) => [

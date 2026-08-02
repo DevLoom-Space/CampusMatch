@@ -191,6 +191,19 @@ export default function DiscoveryScreen() {
     await fetchProfiles(page + 1, "append");
   }, [fetchProfiles, hasNext, loading, loadingMore, page, upsellManager]);
 
+  // Fix: onViewableItemsChanged must be a stable reference across renders
+  // (FlatList only reads it once and warns/ignores updates otherwise), which
+  // is why this was wrapped in useRef(...).current. But that also froze the
+  // `loadMore` closure at its very first-render value forever — where
+  // `hasNext` starts as `false` — so the auto-pagination call inside this
+  // handler was silently a no-op for the lifetime of the screen. The
+  // "latest ref" pattern below keeps the outer function identity stable for
+  // FlatList while always invoking the current `loadMore`.
+  const loadMoreRef = useRef(loadMore);
+  useEffect(() => {
+    loadMoreRef.current = loadMore;
+  }, [loadMore]);
+
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       upsellManager.registerScroll(event.nativeEvent.contentOffset.y);
@@ -222,7 +235,7 @@ export default function DiscoveryScreen() {
 
       if (removedCount > 0) {
         setTimeout(() => {
-          void loadMore();
+          void loadMoreRef.current();
         }, 80);
       }
     }
@@ -316,7 +329,12 @@ export default function DiscoveryScreen() {
         />
         <View style={styles.errorContainer}>
           <Text style={styles.errorText}>{error}</Text>
-          <Pressable style={styles.retryButton} onPress={() => void fetchProfiles(1, "reset")}>
+          <Pressable
+            style={styles.retryButton}
+            onPress={() => void fetchProfiles(1, "reset")}
+            accessibilityRole="button"
+            accessibilityLabel="Retry loading discovery feed"
+          >
             <Text style={styles.retryText}>Retry</Text>
           </Pressable>
         </View>
@@ -432,6 +450,8 @@ export default function DiscoveryScreen() {
             <Pressable
               style={styles.goUnlimitedBtn}
               onPress={() => (remainingSwipes === 0 ? setShowSwipeLimitModal(true) : router.push("/premium"))}
+              accessibilityRole="button"
+              accessibilityLabel="Go unlimited with Premium"
             >
               <MaterialIcons name="workspace-premium" size={13} color={COLORS.discoveryAccent} />
               <Text style={styles.goUnlimitedBtnText}>Go Unlimited</Text>
@@ -476,16 +496,6 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "transparent",
     position: "relative",
-  },
-  gradient: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-  },
-  screenBackground: {
-    backgroundColor: "transparent",
   },
   feedList: {
     backgroundColor: "transparent",
@@ -614,3 +624,4 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
 });
+
