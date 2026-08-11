@@ -13,11 +13,12 @@ import {
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { router } from "expo-router";
-import { MaterialIcons } from "@expo/vector-icons";
+import { Feather, MaterialIcons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import { AppPalette, DYNAMIC_MESH_TOP_LEFT, DYNAMIC_MESH_BOTTOM_RIGHT, SCREEN_TINT_DISCOVERY } from "@/constants/palette";
+import { AppFonts } from "@/constants/fonts";
 import { PremiumUpsellPopup } from "../../components/premium/premium-upsell-popup";
 import { UpsellGlassModal } from "@/components/premium/upsell-glass-modal";
 import { PremiumUpsellModal } from "@/components/premium/premium-upsell-modal";
@@ -38,6 +39,10 @@ const COLORS = {
   text: "#251A2B",
   lightText: "#756A81",
   discoveryAccent: "#7C3AED",
+  // Solid fill for the premium pill and the search glyph. Matches the brand
+  // purple in constants/palette.ts rather than the deeper discoveryAccent,
+  // which reads too heavy as a large filled surface.
+  brand: "#6D5DF6",
 };
 
 type DiscoveryProfile = DiscoveryProfileItemData;
@@ -425,7 +430,7 @@ export default function DiscoveryScreen() {
         onRequestClose={discoveryActions.closeMessageNotice}
       />
 
-      <View style={[styles.discoveryHeaderContainer, { paddingTop: insets.top }]}> 
+      <View style={[styles.discoveryHeaderContainer, { paddingTop: insets.top }]}>
       <View style={styles.discoveryHeader}>
         <View style={styles.discoveryHeaderLeft}>
           <Text style={styles.discoveryTitle}>Discovery</Text>
@@ -439,22 +444,22 @@ export default function DiscoveryScreen() {
           <Pressable
             style={({ pressed }) => [styles.searchHeaderButton, pressed && styles.searchHeaderButtonPressed]}
             onPress={() => router.push("/people-search")}
-            android_ripple={{ color: "rgba(124,58,237,0.12)", borderless: true, radius: 18 }}
+            android_ripple={{ color: "rgba(109,93,246,0.12)", borderless: true, radius: 18 }}
             accessibilityRole="button"
             accessibilityLabel="Search people"
           >
-            <MaterialIcons name="search" size={19} color={COLORS.discoveryAccent} />
+            <Feather name="search" size={17} color={COLORS.brand} />
           </Pressable>
 
           {!unlimitedSwipes && !isPremium ? (
             <Pressable
-              style={styles.goUnlimitedBtn}
+              style={({ pressed }) => [styles.goUnlimitedBtn, pressed && styles.goUnlimitedBtnPressed]}
               onPress={() => (remainingSwipes === 0 ? setShowSwipeLimitModal(true) : router.push("/premium"))}
               accessibilityRole="button"
               accessibilityLabel="Go unlimited with Premium"
             >
-              <MaterialIcons name="workspace-premium" size={13} color={COLORS.discoveryAccent} />
-              <Text style={styles.goUnlimitedBtnText}>Go Unlimited</Text>
+              <Feather name="zap" size={12} color="#FFFFFF" />
+              <Text style={styles.goUnlimitedBtnText}>Unlimited</Text>
             </Pressable>
           ) : null}
         </View>
@@ -533,13 +538,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 16,
-    paddingBottom: 8,
+    paddingBottom: 12,
     gap: 12,
   },
   discoveryHeaderContainer: {
     backgroundColor: SCREEN_TINT_DISCOVERY,
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(0,0,0,0.06)",
     zIndex: 2,
   },
   discoveryHeaderLeft: {
@@ -547,35 +550,44 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   discoveryTitle: {
+    fontFamily: AppFonts.heading,
     fontSize: 24,
-    fontWeight: "700",
     color: COLORS.text,
-    letterSpacing: -0.3,
+    letterSpacing: -0.4,
   },
   swipeCounterText: {
+    fontFamily: AppFonts.bodyMedium,
     fontSize: 12,
-    fontWeight: "500",
-    color: COLORS.lightText,
+    color: COLORS.brand,
     marginTop: 1,
   },
   swipeCounterTextDanger: {
+    fontFamily: AppFonts.bodySemiBold,
     color: "#C0294C",
-    fontWeight: "700",
   },
   goUnlimitedBtn: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
+    gap: 5,
     borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "rgba(109, 93, 246, 0.16)",
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    backgroundColor: COLORS.brand,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    shadowColor: COLORS.brand,
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
+  },
+  goUnlimitedBtnPressed: {
+    opacity: 0.88,
+    transform: [{ scale: 0.97 }],
   },
   goUnlimitedBtnText: {
-    color: COLORS.discoveryAccent,
-    fontSize: 10,
-    fontWeight: "800",
+    fontFamily: AppFonts.bodySemiBold,
+    color: "#FFFFFF",
+    fontSize: 11,
+    letterSpacing: 0.1,
   },
   listContent: {
     paddingHorizontal: 0,
@@ -595,8 +607,9 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
+    backgroundColor: "#FFFFFF",
     borderWidth: 1,
-    borderColor: "rgba(109, 93, 246, 0.16)",
+    borderColor: "#E4DCF5",
   },
   searchHeaderButtonPressed: {
     opacity: 0.9,

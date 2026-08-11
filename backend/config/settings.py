@@ -11,7 +11,7 @@ sys.path.append(str(BASE_DIR / "apps"))
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
+# # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.getenv(
     "SECRET_KEY", "django-insecure-gmkn2i+z8j@jb!7m6^1wf9m#ia+*@if!07m&@80o#ho3qxp2p7"
 )
@@ -26,7 +26,6 @@ ALLOWED_HOSTS = [
     ).split(",")
     if host.strip()
 ]
-
 # Email settings
 # Provider defaults are selected by EMAIL_PROVIDER, but every value remains
 # overridable via environment variables so swapping providers stays simple.
@@ -238,6 +237,8 @@ MEDIA_ROOT = BASE_DIR / "media"
 
 
 AUTH_USER_MODEL = "accounts.User"
+
+
 _cors_allow_all_requested = os.getenv("CORS_ALLOW_ALL_ORIGINS", "true").lower() in (
     "1",
     "true",

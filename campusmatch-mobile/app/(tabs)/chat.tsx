@@ -16,7 +16,7 @@ import {
 } from "react-native";
 import { router } from "expo-router";
 import { useFocusEffect, useIsFocused } from "@react-navigation/native";
-import { MaterialIcons } from "@expo/vector-icons";
+import { Feather, MaterialIcons } from "@expo/vector-icons";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { LinearGradient } from "expo-linear-gradient";
 import { BlurView } from "expo-blur";
@@ -36,6 +36,7 @@ import { getProfile, MyProfile } from "@/src/api/profile";
 import { AppAvatar } from "@/components/ui/app-avatar";
 import { VerifiedBadge } from "@/components/ui/verified-badge";
 import { AppPalette, DYNAMIC_MESH_TOP_LEFT, DYNAMIC_MESH_BOTTOM_RIGHT, SCREEN_TINT_CHAT } from "@/constants/palette";
+import { AppFonts } from "@/constants/fonts";
 import { useChatUnreadStore } from "@/src/chat/chat-unread-store";
 import {
   EMPTY_INBOX_PREFERENCES,
@@ -205,7 +206,7 @@ type InboxListItem =
   | { type: "request"; request: MessageRequest }
   | { type: "match"; match: ChatMatch };
 
-type InboxFilter = "all" | "unread" | "archived";
+type InboxFilter = "all" | "unread" | "requests" | "archived";
 const FILTER_CHIP_PRESS_RETENTION_OFFSET = {
   top: 10,
   bottom: 10,
@@ -349,10 +350,10 @@ const InboxHeader = React.memo(function InboxHeader({
   insetTop,
   isPremium,
   onOpenPremium,
-  onOpenNewChat,
   activeFilter,
   setActiveFilter,
   unreadFilterCount,
+  pendingRequestCount,
   archivedInboxCount,
   searchQuery,
   setSearchQuery,
@@ -365,10 +366,10 @@ const InboxHeader = React.memo(function InboxHeader({
   insetTop: number;
   isPremium: boolean;
   onOpenPremium: () => void;
-  onOpenNewChat: () => void;
   activeFilter: InboxFilter;
   setActiveFilter: (next: InboxFilter) => void;
   unreadFilterCount: number;
+  pendingRequestCount: number;
   archivedInboxCount: number;
   searchQuery: string;
   setSearchQuery: (next: string) => void;
@@ -439,128 +440,212 @@ const InboxHeader = React.memo(function InboxHeader({
     );
   };
 
+  const [storiesExpanded, setStoriesExpanded] = React.useState(false);
+  const [searchRevealed, setSearchRevealed] = React.useState(false);
+
+  // Keep the field on screen while a query is active, even if the header
+  // remounts (it is rendered as a list header and can be recreated).
+  const showSearchField = searchRevealed || !!searchQuery;
+
+  const storyPreviewItems = storyRail.filter((item) => !item.isMine && item.hasStory);
+  const storySummaryLabel =
+    storyPreviewItems.length > 0
+      ? `${storyPreviewItems.length} campus ${storyPreviewItems.length === 1 ? "story" : "stories"} today`
+      : "Add to your story";
+
+  const handleToggleSearch = useCallback(() => {
+    setSearchRevealed((current) => {
+      const next = !current;
+      if (next) {
+        setTimeout(focusSearch, 40);
+      } else {
+        setSearchQuery("");
+      }
+      return next;
+    });
+  }, [focusSearch, setSearchQuery]);
+
+  const renderTab = (
+    key: InboxFilter,
+    label: string,
+    count: number,
+    badgeTone: "accent" | "soft"
+  ) => {
+    const selected = activeFilter === key;
+    return (
+      <Pressable
+        key={key}
+        style={[styles.inboxTab, selected && styles.inboxTabActive]}
+        onPress={() => handleSelectFilter(key)}
+        hitSlop={8}
+        pressRetentionOffset={FILTER_CHIP_PRESS_RETENTION_OFFSET}
+        accessibilityRole="tab"
+        accessibilityState={{ selected }}
+        accessibilityLabel={count > 0 ? `${label}, ${count}` : label}
+      >
+        <Text style={[styles.inboxTabText, selected && styles.inboxTabTextActive]}>
+          {label}
+        </Text>
+        {count > 0 ? (
+          <View
+            style={[
+              styles.inboxTabBadge,
+              badgeTone === "soft" && styles.inboxTabBadgeSoft,
+            ]}
+          >
+            <Text
+              style={[
+                styles.inboxTabBadgeText,
+                badgeTone === "soft" && styles.inboxTabBadgeTextSoft,
+              ]}
+            >
+              {formatUnreadBadgeCount(count)}
+            </Text>
+          </View>
+        ) : null}
+      </Pressable>
+    );
+  };
+
   return (
     <View>
       <View style={[styles.heroHeader, { paddingTop: insetTop + 8 }]}>
-        <View style={styles.heroHeaderTextWrap}>
-          <Text style={styles.headerEyebrow}>CAMPUSMATCH</Text>
-          <View style={styles.headerTitleRow}>
-            <Text style={styles.headerTitle}>Inbox</Text>
-            <View style={styles.headerInlineActions}>
-              {!isPremium ? (
-                <Pressable
-                  style={({ pressed }) => [styles.goUnlimitedBtn, pressed && styles.goUnlimitedBtnPressed]}
-                  onPress={onOpenPremium}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Go Unlimited"
-                >
-                  <MaterialIcons name="workspace-premium" size={13} color="#8B5CF6" />
-                  <Text style={styles.goUnlimitedBtnText}>Go Unlimited</Text>
-                </Pressable>
-              ) : null}
+        <Text style={styles.headerTitle}>Inbox</Text>
+        <View style={styles.headerInlineActions}>
+          {!isPremium ? (
+            <Pressable
+              style={({ pressed }) => [styles.goUnlimitedBtn, pressed && styles.goUnlimitedBtnPressed]}
+              onPress={onOpenPremium}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Go unlimited with Premium"
+            >
+              <Feather name="zap" size={12} color="#FFFFFF" />
+              <Text style={styles.goUnlimitedBtnText}>Unlimited</Text>
+            </Pressable>
+          ) : null}
 
-              <Pressable
-                style={({ pressed }) => [styles.newChatHeaderIcon, pressed && styles.headerCompactIconPressed]}
-                onPress={onOpenNewChat}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Open pending messages"
-              >
-                <MaterialIcons name="edit-square" size={18} color="#8B5CF6" />
-              </Pressable>
-            </View>
-          </View>
-          <Text style={styles.headerSubtitle}>Stories, fast replies, and your active campus conversations.</Text>
+          <Pressable
+            style={({ pressed }) => [
+              styles.headerRoundButton,
+              showSearchField && styles.headerRoundButtonActive,
+              pressed && styles.headerCompactIconPressed,
+            ]}
+            onPress={handleToggleSearch}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={showSearchField ? "Close search" : "Search conversations"}
+          >
+            <Feather
+              name={showSearchField ? "x" : "search"}
+              size={16}
+              color={showSearchField ? "#FFFFFF" : AppPalette.brand.primary}
+            />
+          </Pressable>
         </View>
       </View>
 
-      <View style={styles.filterRow}>
-        <Pressable
-          style={[styles.filterChip, activeFilter === "all" && styles.filterChipActive]}
-          onPress={() => handleSelectFilter("all")}
-          hitSlop={8}
-          pressRetentionOffset={FILTER_CHIP_PRESS_RETENTION_OFFSET}
-          accessibilityRole="button"
-          accessibilityState={{ selected: activeFilter === "all" }}
-        >
-          <Text style={[styles.filterChipText, activeFilter === "all" && styles.filterChipTextActive]}>All</Text>
+      <View style={styles.inboxTabsRow}>
+        {renderTab("all", "All", 0, "accent")}
+        {renderTab("unread", "Unread", unreadFilterCount, "accent")}
+        {renderTab("requests", "Requests", pendingRequestCount, "soft")}
+        {archivedInboxCount > 0 ? renderTab("archived", "Archived", 0, "soft") : null}
+      </View>
+
+      {showSearchField ? (
+        <Pressable style={styles.searchWrap} onPress={focusSearch}>
+          <Feather name="search" size={16} color={COLORS.lightText} />
+          <TextInput
+            ref={searchInputRef}
+            style={styles.searchInput}
+            placeholder="Search chats, people, campus"
+            placeholderTextColor={COLORS.lightText}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            blurOnSubmit={false}
+            returnKeyType="search"
+            autoFocus
+          />
+          {searchQuery ? (
+            <Pressable onPress={() => setSearchQuery("")} hitSlop={6}>
+              <Feather name="x" size={16} color={COLORS.lightText} />
+            </Pressable>
+          ) : null}
         </Pressable>
+      ) : null}
+
+      {storiesExpanded ? (
+        <>
+          <View style={styles.storiesSectionHeader}>
+            <Pressable
+              style={styles.storiesCollapseTrigger}
+              onPress={() => setStoriesExpanded(false)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Collapse campus stories"
+            >
+              <Text style={styles.storiesSectionTitle}>Campus circle</Text>
+              <Feather name="chevron-up" size={16} color={AppPalette.text.secondary} />
+            </Pressable>
+            <Pressable onPress={onOpenFeed} hitSlop={8}>
+              <Text style={styles.storiesSectionAction}>Open feed</Text>
+            </Pressable>
+          </View>
+
+          <FlatList
+            data={storyRail}
+            renderItem={renderStoryCard}
+            keyExtractor={(item) => item.key}
+            horizontal
+            keyboardShouldPersistTaps="always"
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.storiesRail}
+            ListFooterComponent={
+              storyRail.length <= 1 ? (
+                <View style={styles.noStoriesCard}>
+                  <Text style={styles.noStoriesTitle}>No active campus stories</Text>
+                  <Text style={styles.noStoriesText}>Be the first to post what is happening around campus today.</Text>
+                </View>
+              ) : null
+            }
+          />
+        </>
+      ) : (
         <Pressable
-          style={[styles.filterChip, activeFilter === "unread" && styles.filterChipActive]}
-          onPress={() => handleSelectFilter("unread")}
-          hitSlop={8}
-          pressRetentionOffset={FILTER_CHIP_PRESS_RETENTION_OFFSET}
+          style={({ pressed }) => [styles.storySummaryRow, pressed && styles.storySummaryRowPressed]}
+          onPress={() => setStoriesExpanded(true)}
           accessibilityRole="button"
-          accessibilityState={{ selected: activeFilter === "unread" }}
+          accessibilityLabel={`${storySummaryLabel}. Expand campus stories`}
         >
-          <Text style={[styles.filterChipText, activeFilter === "unread" && styles.filterChipTextActive]}>
-            Unread{unreadFilterCount > 0 ? ` (${formatUnreadBadgeCount(unreadFilterCount)})` : ""}
+          <View style={styles.storySummaryAvatars}>
+            {storyPreviewItems.length > 0 ? (
+              storyPreviewItems.slice(0, 3).map((item, index) => (
+                <View
+                  key={item.key}
+                  style={[styles.storySummaryAvatar, index > 0 && styles.storySummaryAvatarStacked]}
+                >
+                  <ChatAvatar
+                    uri={item.authorPhoto}
+                    name={item.authorName}
+                    size={26}
+                    imageStyle={styles.storySummaryAvatarImage}
+                    initialsStyle={styles.storySummaryInitials}
+                    logKey={`story-summary:${item.authorId}`}
+                  />
+                </View>
+              ))
+            ) : (
+              <View style={[styles.storySummaryAvatar, styles.storySummaryAddAvatar]}>
+                <Feather name="plus" size={13} color={AppPalette.brand.primary} />
+              </View>
+            )}
+          </View>
+          <Text style={styles.storySummaryLabel} numberOfLines={1}>
+            {storySummaryLabel}
           </Text>
+          <Feather name="chevron-right" size={16} color={AppPalette.text.muted} />
         </Pressable>
-        <Pressable
-          style={[styles.filterChip, activeFilter === "archived" && styles.filterChipActive]}
-          onPress={() => handleSelectFilter("archived")}
-          hitSlop={8}
-          pressRetentionOffset={FILTER_CHIP_PRESS_RETENTION_OFFSET}
-          accessibilityRole="button"
-          accessibilityState={{ selected: activeFilter === "archived" }}
-        >
-          <Text style={[styles.filterChipText, activeFilter === "archived" && styles.filterChipTextActive]}>
-            Archived{archivedInboxCount > 0 ? ` (${formatUnreadBadgeCount(archivedInboxCount)})` : ""}
-          </Text>
-        </Pressable>
-      </View>
-
-      <Pressable style={styles.searchWrap} onPress={focusSearch}>
-        <Pressable onPress={focusSearch} hitSlop={8}>
-          <MaterialIcons name="search" size={18} color={COLORS.lightText} />
-        </Pressable>
-        <TextInput
-          ref={searchInputRef}
-          style={styles.searchInput}
-          placeholder="Search chats, people, campus"
-          placeholderTextColor={COLORS.lightText}
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          blurOnSubmit={false}
-          returnKeyType="search"
-        />
-        {searchQuery ? (
-          <Pressable onPress={() => setSearchQuery("")} hitSlop={6}>
-            <MaterialIcons name="close" size={18} color={COLORS.lightText} />
-          </Pressable>
-        ) : null}
-      </Pressable>
-
-      <View style={styles.storiesSectionHeader}>
-        <Text style={styles.storiesSectionTitle}>Campus circle</Text>
-        <Pressable onPress={onOpenFeed}>
-          <Text style={styles.storiesSectionAction}>Open feed</Text>
-        </Pressable>
-      </View>
-
-      <FlatList
-        data={storyRail}
-        renderItem={renderStoryCard}
-        keyExtractor={(item) => item.key}
-        horizontal
-        keyboardShouldPersistTaps="always"
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.storiesRail}
-        ListFooterComponent={
-          storyRail.length <= 1 ? (
-            <View style={styles.noStoriesCard}>
-              <Text style={styles.noStoriesTitle}>No active campus stories</Text>
-              <Text style={styles.noStoriesText}>Be the first to post what is happening around campus today.</Text>
-            </View>
-          ) : null
-        }
-      />
-
-      <View style={styles.inboxSectionHeader}>
-        <Text style={styles.inboxSectionTitle}>Messages</Text>
-      </View>
+      )}
     </View>
   );
 });
@@ -1006,11 +1091,12 @@ export default function ChatScreen() {
   );
 
   const visibleInboxItems = useMemo<InboxListItem[]>(() => {
+    if (deferredActiveFilter === "requests") {
+      return filteredPendingRequests.map((request) => ({ type: "request" as const, request }));
+    }
+
     if (deferredActiveFilter === "unread") {
-      return [
-        ...filteredPendingRequests.map((request) => ({ type: "request" as const, request })),
-        ...unreadMatches.map((match) => ({ type: "match" as const, match })),
-      ];
+      return unreadMatches.map((match) => ({ type: "match" as const, match }));
     }
 
     if (deferredActiveFilter === "archived") {
@@ -1027,12 +1113,20 @@ export default function ChatScreen() {
   ]);
 
   const archivedInboxCount = visibleArchivedMatches.length;
-  const unreadFilterCount = unreadMatches.length + filteredPendingRequests.length;
+  const unreadFilterCount = unreadMatches.length;
+  const pendingRequestCount = filteredPendingRequests.length;
 
   const formatTime = useCallback((isoDate: string | null | undefined, fallback: string) => {
     const target = isoDate || fallback;
     const date = new Date(target);
-    const diffMs = Date.now() - date.getTime();
+
+    // A missing or malformed timestamp previously produced NaN, which failed
+    // every comparison below and rendered the literal string "Invalid Date".
+    if (!target || Number.isNaN(date.getTime())) return "";
+
+    const now = Date.now();
+    // Clamp negatives so a server clock running ahead cannot yield "-3m".
+    const diffMs = Math.max(0, now - date.getTime());
     const hour = 60 * 60 * 1000;
     const day = 24 * hour;
 
@@ -1043,6 +1137,16 @@ export default function ChatScreen() {
 
     if (diffMs < day) {
       return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+
+    // Include the year once the message is from a previous calendar year,
+    // otherwise "Apr 11" is ambiguous across years.
+    if (date.getFullYear() !== new Date(now).getFullYear()) {
+      return date.toLocaleDateString([], {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      });
     }
 
     return date.toLocaleDateString([], { month: "short", day: "numeric" });
@@ -1106,6 +1210,15 @@ export default function ChatScreen() {
     });
     inboxListRef.current?.scrollToOffset({ offset: 0, animated: true });
   }, [startFilterTransition]);
+
+  // The Archived tab only renders when there is something archived. If the
+  // last archived thread is restored while that tab is active, the tab would
+  // disappear and leave the user staring at a permanently empty list.
+  useEffect(() => {
+    if (activeFilter === "archived" && archivedInboxCount === 0) {
+      setActiveFilter("all");
+    }
+  }, [activeFilter, archivedInboxCount]);
 
   const handleActiveTabReselect = useCallback(() => {
     searchInputRef.current?.blur();
@@ -1279,10 +1392,10 @@ export default function ChatScreen() {
           insetTop={insets.top}
           isPremium={isPremium}
           onOpenPremium={openPremiumEntry}
-          onOpenNewChat={openRequestsInbox}
           activeFilter={activeFilter}
           setActiveFilter={handleFilterChange}
           unreadFilterCount={unreadFilterCount}
+          pendingRequestCount={pendingRequestCount}
           archivedInboxCount={archivedInboxCount}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
@@ -1305,7 +1418,7 @@ export default function ChatScreen() {
       onOpenFeed,
       onPressStoryCard,
       openPremiumEntry,
-      openRequestsInbox,
+      pendingRequestCount,
       searchQuery,
       selectionHeader,
       storyRail,
@@ -1619,14 +1732,22 @@ export default function ChatScreen() {
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
             <MaterialIcons name="chat-bubble-outline" size={64} color={COLORS.border} />
-            <Text style={styles.emptyTitle}>{searchQuery ? "No chats found" : "No campus chats yet"}</Text>
+            <Text style={styles.emptyTitle}>
+              {searchQuery
+                ? "No chats found"
+                : deferredActiveFilter === "requests"
+                  ? "No message requests"
+                  : "No campus chats yet"}
+            </Text>
             <Text style={styles.emptyText}>
               {searchQuery
                 ? "Try a different name, campus, or message keyword."
                 : deferredActiveFilter === "archived"
                   ? "Archived chats will show up here when you archive a conversation from its chat menu."
+                : deferredActiveFilter === "requests"
+                  ? "Message requests from people you have not matched with will appear here."
                 : deferredActiveFilter === "unread"
-                  ? "No unread chats or message requests right now."
+                  ? "No unread chats right now."
                 : "Matches and campus conversations will show up here. Start with Discovery or post a story to get noticed."}
             </Text>
             {!searchQuery ? (
@@ -1691,13 +1812,14 @@ const styles = StyleSheet.create({
     backgroundColor: "transparent",
   },
   heroHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
     paddingHorizontal: 16,
     paddingTop: 16,
     paddingBottom: 10,
-    alignItems: "stretch",
     backgroundColor: SCREEN_TINT_CHAT,
-    borderBottomWidth: 1,
-    borderBottomColor: "rgba(0,0,0,0.06)",
   },
   selectionHeader: {
     paddingHorizontal: 16,
@@ -1790,9 +1912,11 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   headerTitle: {
-    fontSize: 32,
-    fontWeight: "700",
-    color: "#1E293B",
+    flex: 1,
+    fontFamily: AppFonts.heading,
+    fontSize: 24,
+    letterSpacing: -0.4,
+    color: AppPalette.text.primary,
   },
   headerInlineActions: {
     flexDirection: "row",
@@ -1809,21 +1933,152 @@ const styles = StyleSheet.create({
   goUnlimitedBtn: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
+    gap: 5,
     borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "#DDD6FE",
-    backgroundColor: "#F5F3FF",
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    backgroundColor: AppPalette.brand.primary,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    shadowColor: AppPalette.brand.primary,
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
   },
   goUnlimitedBtnPressed: {
-    transform: [{ scale: 0.98 }],
+    opacity: 0.88,
+    transform: [{ scale: 0.97 }],
   },
   goUnlimitedBtnText: {
-    color: "#8B5CF6",
+    fontFamily: AppFonts.bodySemiBold,
+    color: "#FFFFFF",
+    fontSize: 11,
+    letterSpacing: 0.1,
+  },
+  headerRoundButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E4DCF5",
+  },
+  headerRoundButtonActive: {
+    backgroundColor: AppPalette.brand.primary,
+    borderColor: AppPalette.brand.primary,
+  },
+  inboxTabsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 18,
+    paddingHorizontal: 16,
+    backgroundColor: SCREEN_TINT_CHAT,
+    borderBottomWidth: 1,
+    borderBottomColor: "rgba(0,0,0,0.05)",
+  },
+  inboxTab: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingBottom: 9,
+    paddingTop: 2,
+    borderBottomWidth: 2,
+    borderBottomColor: "transparent",
+  },
+  inboxTabActive: {
+    borderBottomColor: AppPalette.brand.primary,
+  },
+  inboxTabText: {
+    fontFamily: AppFonts.bodyMedium,
+    fontSize: 13,
+    color: AppPalette.text.secondary,
+  },
+  inboxTabTextActive: {
+    fontFamily: AppFonts.bodySemiBold,
+    color: AppPalette.brand.primary,
+  },
+  inboxTabBadge: {
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 4,
+    backgroundColor: "#F45F7A",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  inboxTabBadgeSoft: {
+    backgroundColor: "#EDE7FF",
+  },
+  inboxTabBadgeText: {
+    fontFamily: AppFonts.bodySemiBold,
+    fontSize: 9,
+    lineHeight: 12,
+    color: "#FFFFFF",
+  },
+  inboxTabBadgeTextSoft: {
+    color: AppPalette.brand.primary,
+  },
+  storySummaryRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginHorizontal: 16,
+    marginTop: 10,
+    marginBottom: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    borderRadius: 14,
+    backgroundColor: "rgba(255,255,255,0.72)",
+    borderWidth: 1,
+    borderColor: "#E9E1F5",
+  },
+  storySummaryRowPressed: {
+    opacity: 0.85,
+  },
+  storySummaryAvatars: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  storySummaryAvatar: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2,
+    borderColor: "#FFFFFF",
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#EFEAFD",
+  },
+  storySummaryAvatarStacked: {
+    marginLeft: -10,
+  },
+  storySummaryAddAvatar: {
+    borderColor: "#DCD2F2",
+    borderStyle: "dashed",
+    backgroundColor: "#F7F4FF",
+  },
+  storySummaryAvatarImage: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+  },
+  storySummaryInitials: {
+    fontFamily: AppFonts.bodySemiBold,
     fontSize: 10,
-    fontWeight: "800",
+    color: AppPalette.brand.primary,
+  },
+  storySummaryLabel: {
+    flex: 1,
+    fontFamily: AppFonts.bodyMedium,
+    fontSize: 12,
+    color: "#5B4C6E",
+  },
+  storiesCollapseTrigger: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
   },
   newChatHeaderIcon: {
     width: 34,

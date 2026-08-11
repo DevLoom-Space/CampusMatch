@@ -8,6 +8,16 @@ from chat.presence import is_user_online
 from accounts.privacy import get_matched_user_ids
 from accounts.serializers import PublicPresenceSerializer
 
+# Human-readable inbox previews for non-text messages that carry no file name.
+# Previously the raw message_type was capitalised, which surfaced values like
+# "Call_log" directly in the UI.
+MESSAGE_TYPE_PREVIEW_LABELS = {
+    "image": "Photo",
+    "video": "Video",
+    "audio": "Voice note",
+    "file": "File",
+}
+
 
 class MatchSerializer(serializers.ModelSerializer):
     other_user_profile = serializers.SerializerMethodField()
@@ -176,7 +186,11 @@ class MatchSerializer(serializers.ModelSerializer):
         annotated = self._get_annotated_last_message(obj)
         if annotated:
             message_type = annotated.get("message_type")
-            if message_type == "call":
+            # Both "call" and "call_log" are valid message types (see
+            # chat.models.Message.MESSAGE_TYPES). Matching only "call" let
+            # call_log rows fall through to the generic branch below, which
+            # rendered the raw type as "Call_log" in the inbox preview.
+            if message_type in ("call", "call_log"):
                 request = self.context.get("request")
                 me = getattr(request, "user", None)
                 return self._format_call_preview(
@@ -191,7 +205,7 @@ class MatchSerializer(serializers.ModelSerializer):
                 base = annotated.get("content") or ""
             else:
                 base = (annotated.get("file_name") or "").strip() or (
-                    (message_type or "") and message_type.capitalize()
+                    MESSAGE_TYPE_PREVIEW_LABELS.get(message_type or "", "")
                 )
 
             if annotated.get("story_id"):
@@ -205,7 +219,7 @@ class MatchSerializer(serializers.ModelSerializer):
         if not msg:
             return ""
 
-        if msg.message_type == "call":
+        if msg.message_type in ("call", "call_log"):
             request = self.context.get("request")
             me = getattr(request, "user", None)
             return self._format_call_preview(
@@ -219,7 +233,9 @@ class MatchSerializer(serializers.ModelSerializer):
         if msg.message_type == "text":
             base = msg.content
         else:
-            base = msg.file_name or msg.message_type.capitalize()
+            base = msg.file_name or MESSAGE_TYPE_PREVIEW_LABELS.get(
+                msg.message_type or "", ""
+            )
 
         if msg.story_id:
             if base:

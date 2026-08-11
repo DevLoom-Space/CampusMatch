@@ -15,6 +15,7 @@ import { FollowButton } from "@/components/profile-view/follow-button";
 import { useFollowState } from "@/src/social/use-follow-state";
 import type { PeopleSearchResult } from "@/src/api/search";
 import { AppPalette } from "@/constants/palette";
+import { AppFonts } from "@/constants/fonts";
 import { formatHandle } from "@/src/profile/format-handle";
 
 type UserSearchResultItemProps = {
@@ -219,11 +220,12 @@ const styles = StyleSheet.create({
   },
   nameText: {
     flexShrink: 1,
+    fontFamily: AppFonts.bodySemiBold,
     fontSize: 15,
-    fontWeight: "700",
     color: AppPalette.text.primary,
   },
   handleText: {
+    fontFamily: AppFonts.body,
     fontSize: 13,
     color: AppPalette.text.secondary,
   },
@@ -243,8 +245,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(108, 92, 231, 0.22)",
   },
   contextChipText: {
+    fontFamily: AppFonts.bodySemiBold,
     fontSize: 11,
-    fontWeight: "700",
     color: AppPalette.brand.primary,
   },
   matchedContextChip: {
@@ -270,8 +272,8 @@ const styles = StyleSheet.create({
   },
   footerLabel: {
     flexShrink: 1,
+    fontFamily: AppFonts.bodyMedium,
     fontSize: 11,
-    fontWeight: "600",
     color: AppPalette.text.secondary,
   },
   followButton: {

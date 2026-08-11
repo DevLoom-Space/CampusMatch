@@ -578,12 +578,66 @@ class PeopleSearchView(generics.ListAPIView):
     serializer_class = PeopleSearchResultSerializer
     pagination_class = PeopleSearchPagination
 
+    @staticmethod
+    def _parse_bool_param(value):
+        return str(value or "").strip().lower() in ("1", "true", "yes")
+
     def get_queryset(self):
         user = self.request.user
-        raw_query = str(self.request.query_params.get("q", "") or "").strip()
+        params = self.request.query_params
+
+        raw_query = str(params.get("q", "") or "").strip()
         raw_query = raw_query.lstrip("@").strip()
-        if not raw_query:
+
+        # --- Optional filters -------------------------------------------------
+        same_campus_only = self._parse_bool_param(params.get("same_campus"))
+        verified_only = self._parse_bool_param(params.get("verified"))
+        year_of_study = str(params.get("year_of_study", "") or "").strip()
+        major = str(params.get("major", "") or "").strip()
+
+        has_filters = bool(
+            same_campus_only or verified_only or year_of_study or major
+        )
+
+        # No text query AND no filters means the caller has not asked for
+        # anything yet. Returning none keeps the idle screen cheap.
+        if not raw_query and not has_filters:
             return Profile.objects.none()
+
+        queryset = _get_people_search_base_queryset(user)
+
+        if same_campus_only:
+            # A user with no campus set cannot have campus peers; returning an
+            # empty queryset is more honest than silently ignoring the filter.
+            if not user.campus_id:
+                return Profile.objects.none()
+            queryset = queryset.filter(user__campus_id=user.campus_id)
+
+        if verified_only:
+            queryset = queryset.filter(user__is_verified=True)
+
+        if year_of_study:
+            queryset = queryset.filter(year_of_study__iexact=year_of_study)
+
+        if major:
+            queryset = queryset.filter(major__icontains=major)
+
+        # --- Browse mode: filters only, no text query -------------------------
+        # Skips the whole relevance-scoring apparatus, which would score every
+        # row identically with an empty query anyway. Ordered deterministically
+        # (ending in `id`) so pagination cannot repeat or drop rows.
+        if not raw_query:
+            return queryset.order_by(
+                "-is_same_campus",
+                "-is_matched",
+                "-follows_me",
+                "-is_following",
+                "-user__is_verified",
+                "-user__is_premium",
+                "full_name",
+                "user__username",
+                "id",
+            )
 
         tokens = [token for token in re.split(r"\s+", raw_query) if token]
         username_exact_query = Q(user__username__iexact=raw_query)
@@ -608,8 +662,7 @@ class PeopleSearchView(generics.ListAPIView):
         )
 
         return (
-            _get_people_search_base_queryset(user)
-            .filter(search_query)
+            queryset.filter(search_query)
             .annotate(
                 search_match_tier=Case(
                     When(username_exact_query, then=Value(6)),

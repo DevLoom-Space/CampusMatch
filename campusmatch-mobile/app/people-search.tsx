@@ -12,7 +12,7 @@ import {
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useRouter } from "expo-router";
-import { MaterialIcons } from "@expo/vector-icons";
+import { Feather, MaterialIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AuroraBackground } from "@/components/ui/aurora-background";
 import { AppPalette, THEME_BG } from "@/constants/palette";
@@ -20,10 +20,16 @@ import { UserSearchResultItem } from "@/components/search/user-search-result-ite
 import { getDiscoveryFeed, type DiscoveryProfileResult } from "@/src/api/discovery";
 import { preloadProfileTimelinePosts } from "@/src/api/posts";
 import {
+  EMPTY_PEOPLE_SEARCH_FILTERS,
+  buildPeopleSearchFilterKey,
+  countActivePeopleSearchFilters,
   isSearchRequestCanceled,
   searchPeople,
+  type PeopleSearchFilters,
   type PeopleSearchResult,
 } from "@/src/api/search";
+import { SearchFilterSheet } from "@/components/search/search-filter-sheet";
+import { AppFonts } from "@/constants/fonts";
 import {
   clearRecentPeopleSearches,
   loadRecentPeopleSearches,
@@ -115,8 +121,20 @@ export default function PeopleSearchScreen() {
   const [error, setError] = useState("");
   const [hasNext, setHasNext] = useState(false);
   const [page, setPage] = useState(1);
+  const [filters, setFilters] = useState<PeopleSearchFilters>(EMPTY_PEOPLE_SEARCH_FILTERS);
+  const [showFilterSheet, setShowFilterSheet] = useState(false);
+
+  // `resolvedKey` tracks the query AND filters that produced the current
+  // results. Comparing only the query would make the loading/empty states lie
+  // whenever filters change but the text stays the same.
+  const [resolvedKey, setResolvedKey] = useState("");
 
   const normalizedQuery = query.trim();
+  const filterKey = buildPeopleSearchFilterKey(filters);
+  const activeFilterCount = countActivePeopleSearchFilters(filters);
+  const hasActiveFilters = activeFilterCount > 0;
+  const isSearchActive = !!normalizedQuery || hasActiveFilters;
+  const activeSearchKey = `${normalizedQuery.toLowerCase()}::${filterKey}`;
 
   const hydrateRecentSearches = useCallback(async () => {
     const stored = await loadRecentPeopleSearches();
@@ -163,10 +181,14 @@ export default function PeopleSearchScreen() {
       options?: { force?: boolean }
     ) => {
       const trimmedQuery = nextQuery.trim();
-      if (!trimmedQuery) {
+      const nextKey = `${trimmedQuery.toLowerCase()}::${filterKey}`;
+
+      // Nothing to search: no text AND no filters.
+      if (!trimmedQuery && !hasActiveFilters) {
         abortControllerRef.current?.abort();
         setResults([]);
         setResolvedQuery("");
+        setResolvedKey("");
         setHasNext(false);
         setPage(1);
         setLoading(false);
@@ -175,7 +197,9 @@ export default function PeopleSearchScreen() {
         return;
       }
 
-      const requestKey = `${trimmedQuery.toLowerCase()}::${targetPage}`;
+      // The request key includes the filters, so a response for the previous
+      // filter set can never be applied on top of the current one.
+      const requestKey = `${nextKey}::${targetPage}`;
       latestRequestKeyRef.current = requestKey;
 
       if (mode === "reset") {
@@ -184,7 +208,7 @@ export default function PeopleSearchScreen() {
         setLoading(true);
         setLoadingMore(false);
         setError("");
-        if (trimmedQuery !== resolvedQuery || options?.force) {
+        if (nextKey !== resolvedKey || options?.force) {
           setResults([]);
           setHasNext(false);
           setPage(1);
@@ -200,6 +224,7 @@ export default function PeopleSearchScreen() {
             q: trimmedQuery,
             page: targetPage,
             page_size: PAGE_SIZE,
+            filters,
           },
           {
             signal: abortControllerRef.current.signal,
@@ -218,6 +243,7 @@ export default function PeopleSearchScreen() {
           return nextResults;
         });
         setResolvedQuery(trimmedQuery);
+        setResolvedKey(nextKey);
         setHasNext(!!response.next);
         setPage(targetPage);
         setError("");
@@ -228,6 +254,7 @@ export default function PeopleSearchScreen() {
         if (isSearchRequestCanceled(errorValue)) return;
         if (latestRequestKeyRef.current !== requestKey) return;
         setResolvedQuery(trimmedQuery);
+        setResolvedKey(nextKey);
         setResults([]);
         setHasNext(false);
         setPage(1);
@@ -239,7 +266,7 @@ export default function PeopleSearchScreen() {
         }
       }
     },
-    [resolvedQuery, seedFollowStates]
+    [filterKey, filters, hasActiveFilters, resolvedKey, seedFollowStates]
   );
 
   const openProfile = useCallback(
@@ -311,9 +338,10 @@ export default function PeopleSearchScreen() {
       clearTimeout(debounceRef.current);
     }
 
-    if (!normalizedQuery) {
+    if (!normalizedQuery && !hasActiveFilters) {
       abortControllerRef.current?.abort();
       setResolvedQuery("");
+      setResolvedKey("");
       setResults([]);
       setHasNext(false);
       setPage(1);
@@ -332,17 +360,19 @@ export default function PeopleSearchScreen() {
         clearTimeout(debounceRef.current);
       }
     };
-  }, [fetchResults, normalizedQuery]);
+    // `filterKey` is listed explicitly so a filter change re-runs the search
+    // even though `fetchResults` would already have been recreated.
+  }, [fetchResults, filterKey, hasActiveFilters, normalizedQuery]);
 
-  const showIdleState = !normalizedQuery;
-  const showLoadingState = !!normalizedQuery && loading && resolvedQuery !== normalizedQuery;
+  const showIdleState = !isSearchActive;
+  const showLoadingState = isSearchActive && loading && resolvedKey !== activeSearchKey;
   const showEmptyState =
-    !!normalizedQuery &&
+    isSearchActive &&
     !loading &&
     !error &&
-    resolvedQuery === normalizedQuery &&
+    resolvedKey === activeSearchKey &&
     results.length === 0;
-  const showResults = !!normalizedQuery && results.length > 0;
+  const showResults = isSearchActive && results.length > 0;
   const resultsHeaderLabel = useMemo(() => {
     if (!showResults) return "";
     const countLabel = hasNext ? `${results.length}+` : `${results.length}`;
@@ -364,7 +394,9 @@ export default function PeopleSearchScreen() {
         <View style={styles.resultsHeaderTextBlock}>
           <Text style={styles.resultsHeaderTitle}>People</Text>
           <Text style={styles.resultsHeaderSubtitle} numberOfLines={1}>
-            {resultsHeaderLabel} for &quot;{resolvedQuery}&quot;
+            {resolvedQuery
+              ? `${resultsHeaderLabel} for "${resolvedQuery}"`
+              : `${resultsHeaderLabel} matching your filters`}
           </Text>
         </View>
         <View style={styles.resultsHeaderPill}>
@@ -500,10 +532,120 @@ export default function PeopleSearchScreen() {
               ) : null}
             </View>
           </View>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.filterButton,
+              hasActiveFilters && styles.filterButtonActive,
+              pressed && styles.filterButtonPressed,
+            ]}
+            onPress={() => setShowFilterSheet(true)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={
+              hasActiveFilters
+                ? `Filters, ${activeFilterCount} active`
+                : "Open search filters"
+            }
+          >
+            <Feather
+              name="sliders"
+              size={17}
+              color={hasActiveFilters ? "#FFFFFF" : AppPalette.brand.primary}
+            />
+            {hasActiveFilters ? (
+              <View style={styles.filterBadge}>
+                <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
+              </View>
+            ) : null}
+          </Pressable>
         </View>
 
+        {hasActiveFilters ? (
+          <View style={styles.filterChipsRow}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={styles.filterChipsContent}
+            >
+              {filters.sameCampusOnly ? (
+                <Pressable
+                  style={styles.activeFilterChip}
+                  onPress={() =>
+                    setFilters((current) => ({ ...current, sameCampusOnly: false }))
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove my campus filter"
+                >
+                  <Feather name="home" size={11} color="#FFFFFF" />
+                  <Text style={styles.activeFilterChipText}>My campus</Text>
+                  <Feather name="x" size={11} color="rgba(255,255,255,0.85)" />
+                </Pressable>
+              ) : null}
+
+              {filters.verifiedOnly ? (
+                <Pressable
+                  style={styles.activeFilterChip}
+                  onPress={() =>
+                    setFilters((current) => ({ ...current, verifiedOnly: false }))
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove verified filter"
+                >
+                  <Feather name="check-circle" size={11} color="#FFFFFF" />
+                  <Text style={styles.activeFilterChipText}>Verified</Text>
+                  <Feather name="x" size={11} color="rgba(255,255,255,0.85)" />
+                </Pressable>
+              ) : null}
+
+              {filters.yearOfStudy ? (
+                <Pressable
+                  style={styles.activeFilterChip}
+                  onPress={() =>
+                    setFilters((current) => ({ ...current, yearOfStudy: null }))
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove ${filters.yearOfStudy} filter`}
+                >
+                  <Text style={styles.activeFilterChipText}>{filters.yearOfStudy}</Text>
+                  <Feather name="x" size={11} color="rgba(255,255,255,0.85)" />
+                </Pressable>
+              ) : null}
+
+              {filters.major.trim() ? (
+                <Pressable
+                  style={styles.activeFilterChip}
+                  onPress={() => setFilters((current) => ({ ...current, major: "" }))}
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove major filter"
+                >
+                  <Feather name="book-open" size={11} color="#FFFFFF" />
+                  <Text style={styles.activeFilterChipText} numberOfLines={1}>
+                    {filters.major.trim()}
+                  </Text>
+                  <Feather name="x" size={11} color="rgba(255,255,255,0.85)" />
+                </Pressable>
+              ) : null}
+
+              <Pressable
+                style={styles.clearFiltersChip}
+                onPress={() => setFilters(EMPTY_PEOPLE_SEARCH_FILTERS)}
+                accessibilityRole="button"
+                accessibilityLabel="Clear all filters"
+              >
+                <Text style={styles.clearFiltersChipText}>Clear all</Text>
+              </Pressable>
+            </ScrollView>
+          </View>
+        ) : null}
+
         {error && !showResults ? <Text style={styles.errorBanner}>{error}</Text> : null}
-        <Text style={styles.globalHintText}>Search people across CampusMatch</Text>
+        <Text style={styles.globalHintText}>
+          {hasActiveFilters
+            ? "Filters apply with or without a search term"
+            : "Search people across CampusMatch"}
+        </Text>
 
         {showIdleState ? (
           idleScrollContent
@@ -516,8 +658,20 @@ export default function PeopleSearchScreen() {
           <View style={styles.centerState}>
             <Text style={styles.emptyTitle}>No people found</Text>
             <Text style={styles.stateText}>
-              Try another name or @username.
+              {hasActiveFilters
+                ? "No one matches these filters. Try widening them."
+                : "Try another name or @username."}
             </Text>
+            {hasActiveFilters ? (
+              <Pressable
+                style={styles.emptyActionButton}
+                onPress={() => setFilters(EMPTY_PEOPLE_SEARCH_FILTERS)}
+                accessibilityRole="button"
+                accessibilityLabel="Clear all filters"
+              >
+                <Text style={styles.emptyActionButtonText}>Clear filters</Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : (
           <FlatList
@@ -542,6 +696,16 @@ export default function PeopleSearchScreen() {
             }
           />
         )}
+
+        <SearchFilterSheet
+          visible={showFilterSheet}
+          filters={filters}
+          onApply={(nextFilters) => {
+            setFilters(nextFilters);
+            setShowFilterSheet(false);
+          }}
+          onClose={() => setShowFilterSheet(false)}
+        />
       </View>
     </AuroraBackground>
   );
@@ -588,6 +752,7 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
+    fontFamily: AppFonts.body,
     fontSize: 15,
     color: COLORS.text,
     paddingVertical: 2,
@@ -598,12 +763,102 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  filterButton: {
+    height: 38,
+    width: 38,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: AppPalette.neutral.borderSubtle,
+  },
+  filterButtonActive: {
+    backgroundColor: AppPalette.brand.primary,
+    borderColor: AppPalette.brand.primary,
+  },
+  filterButtonPressed: {
+    opacity: 0.85,
+    transform: [{ scale: 0.96 }],
+  },
+  filterBadge: {
+    position: "absolute",
+    top: -4,
+    right: -4,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    backgroundColor: "#F45F7A",
+    borderWidth: 2,
+    borderColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  filterBadgeText: {
+    fontFamily: AppFonts.bodySemiBold,
+    fontSize: 9,
+    lineHeight: 12,
+    color: "#FFFFFF",
+  },
+  filterChipsRow: {
+    marginBottom: 10,
+  },
+  filterChipsContent: {
+    gap: 7,
+    paddingRight: 4,
+    alignItems: "center",
+  },
+  activeFilterChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    maxWidth: 190,
+    borderRadius: 999,
+    backgroundColor: AppPalette.brand.primary,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  activeFilterChipText: {
+    fontFamily: AppFonts.bodyMedium,
+    fontSize: 11.5,
+    color: "#FFFFFF",
+    flexShrink: 1,
+  },
+  clearFiltersChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "#E2D7F2",
+    backgroundColor: "#FFFFFF",
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  clearFiltersChipText: {
+    fontFamily: AppFonts.bodyMedium,
+    fontSize: 11.5,
+    color: AppPalette.brand.primary,
+  },
+  emptyActionButton: {
+    marginTop: 14,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: AppPalette.brand.primary,
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+  },
+  emptyActionButtonText: {
+    fontFamily: AppFonts.bodySemiBold,
+    fontSize: 13,
+    color: AppPalette.brand.primary,
+  },
   errorBanner: {
+    fontFamily: AppFonts.bodyMedium,
     fontSize: 13,
     color: AppPalette.state.danger,
     marginBottom: 8,
   },
   globalHintText: {
+    fontFamily: AppFonts.body,
     fontSize: 12,
     color: AppPalette.text.secondary,
     marginBottom: 12,
@@ -628,13 +883,13 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   sectionTitle: {
+    fontFamily: AppFonts.bodySemiBold,
     fontSize: 14,
-    fontWeight: "700",
     color: COLORS.text,
   },
   sectionAction: {
+    fontFamily: AppFonts.bodySemiBold,
     fontSize: 13,
-    fontWeight: "600",
     color: AppPalette.brand.accentPurple,
   },
   resultsColumn: {
@@ -647,6 +902,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   inlineLoadingText: {
+    fontFamily: AppFonts.body,
     fontSize: 13,
     color: COLORS.lightText,
   },
@@ -658,11 +914,13 @@ const styles = StyleSheet.create({
     paddingVertical: 28,
   },
   emptyTitle: {
+    fontFamily: AppFonts.heading,
     fontSize: 18,
-    fontWeight: "700",
+    letterSpacing: -0.3,
     color: COLORS.text,
   },
   stateText: {
+    fontFamily: AppFonts.body,
     fontSize: 13,
     color: COLORS.lightText,
     textAlign: "center",
@@ -684,11 +942,12 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   resultsHeaderTitle: {
+    fontFamily: AppFonts.bodySemiBold,
     fontSize: 15,
-    fontWeight: "700",
     color: COLORS.text,
   },
   resultsHeaderSubtitle: {
+    fontFamily: AppFonts.body,
     fontSize: 12,
     color: COLORS.lightText,
   },
@@ -704,8 +963,8 @@ const styles = StyleSheet.create({
     borderColor: "rgba(108, 92, 231, 0.22)",
   },
   resultsHeaderPillText: {
+    fontFamily: AppFonts.bodySemiBold,
     fontSize: 11,
-    fontWeight: "700",
     color: AppPalette.brand.accentPurple,
   },
   itemGap: {
@@ -717,6 +976,7 @@ const styles = StyleSheet.create({
   },
   inlineErrorText: {
     paddingVertical: 12,
+    fontFamily: AppFonts.body,
     fontSize: 13,
     color: AppPalette.state.danger,
     textAlign: "center",

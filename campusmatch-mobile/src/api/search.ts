@@ -26,10 +26,72 @@ export type PeopleSearchResponse = {
   results: PeopleSearchResult[];
 };
 
+/**
+ * Filters that narrow a people search. All are optional and independent.
+ *
+ * `sameCampusOnly` deliberately has no campus picker behind it: there is no
+ * campus-list endpoint, and for a campus-scoped product "my campus" is the
+ * filter that actually matters. The server resolves it from the requesting
+ * user's own campus.
+ */
+export type PeopleSearchFilters = {
+  sameCampusOnly: boolean;
+  yearOfStudy: string | null;
+  major: string;
+  verifiedOnly: boolean;
+};
+
+export const EMPTY_PEOPLE_SEARCH_FILTERS: PeopleSearchFilters = {
+  sameCampusOnly: false,
+  yearOfStudy: null,
+  major: "",
+  verifiedOnly: false,
+};
+
+export function countActivePeopleSearchFilters(filters: PeopleSearchFilters): number {
+  let count = 0;
+  if (filters.sameCampusOnly) count += 1;
+  if (filters.yearOfStudy) count += 1;
+  if (filters.major.trim()) count += 1;
+  if (filters.verifiedOnly) count += 1;
+  return count;
+}
+
+export function hasActivePeopleSearchFilters(filters: PeopleSearchFilters): boolean {
+  return countActivePeopleSearchFilters(filters) > 0;
+}
+
+/**
+ * Stable string form of the active filters. Used for cache keys, in-flight
+ * request keys, and effect dependencies, so every one of those stays in sync
+ * with the filters actually applied.
+ */
+export function buildPeopleSearchFilterKey(filters: PeopleSearchFilters): string {
+  return [
+    filters.sameCampusOnly ? "campus:1" : "",
+    filters.yearOfStudy ? `year:${filters.yearOfStudy}` : "",
+    filters.major.trim() ? `major:${filters.major.trim().toLowerCase()}` : "",
+    filters.verifiedOnly ? "verified:1" : "",
+  ]
+    .filter(Boolean)
+    .join("|");
+}
+
 type SearchPeopleParams = {
   q: string;
   page?: number;
   page_size?: number;
+  filters?: PeopleSearchFilters;
+};
+
+type SearchPeopleQueryParams = {
+  q: string;
+  page: number;
+  page_size: number;
+  same_campus?: string;
+  year_of_study?: string;
+  major?: string;
+  verified?: string;
 };
 
 type SearchPeopleOptions = {
@@ -54,7 +116,30 @@ function buildSearchKey(params: SearchPeopleParams) {
     q: params.q.trim().toLowerCase(),
     page: params.page ?? 1,
     page_size: params.page_size ?? 20,
+    // Filters MUST be part of the cache key. Without this, a filtered and an
+    // unfiltered request for the same term share a cache entry, and toggling a
+    // filter silently returns the previous unfiltered results for the whole
+    // TTL window.
+    filters: buildPeopleSearchFilterKey(params.filters ?? EMPTY_PEOPLE_SEARCH_FILTERS),
   });
+}
+
+function buildRequestQueryParams(params: SearchPeopleParams): SearchPeopleQueryParams {
+  const filters = params.filters ?? EMPTY_PEOPLE_SEARCH_FILTERS;
+  const queryParams: SearchPeopleQueryParams = {
+    q: params.q.trim(),
+    page: params.page ?? 1,
+    page_size: params.page_size ?? 20,
+  };
+
+  // Only send keys that are actually set, so the server never has to
+  // distinguish "absent" from "empty string".
+  if (filters.sameCampusOnly) queryParams.same_campus = "true";
+  if (filters.yearOfStudy) queryParams.year_of_study = filters.yearOfStudy;
+  if (filters.major.trim()) queryParams.major = filters.major.trim();
+  if (filters.verifiedOnly) queryParams.verified = "true";
+
+  return queryParams;
 }
 
 function clonePeopleSearchResult(item: PeopleSearchResult): PeopleSearchResult {
@@ -88,7 +173,7 @@ export async function searchPeople(
   }
 
   const response = await api.get("/search/users/", {
-    params,
+    params: buildRequestQueryParams(params),
     signal: options?.signal,
   });
   const data = (response?.data || {}) as PeopleSearchResponse;

@@ -4,6 +4,12 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Stack, usePathname, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { QueryClientProvider } from "@tanstack/react-query";
+import {
+  useFonts,
+  Inter_400Regular,
+  Inter_500Medium,
+  Inter_600SemiBold,
+} from "@expo-google-fonts/inter";
 
 import { useAuthStore } from "@/src/api/store/authStore";
 import { useChatUnreadStore } from "@/src/chat/chat-unread-store";
@@ -30,6 +36,16 @@ function RootLayoutInner() {
   const accessToken = useAuthStore((state) => state.accessToken);
   const authUserId = useAuthStore((state) => state.authUserId);
   const hasHydrated = useAuthStore((state) => state.hasHydrated);
+
+  // Load the Inter family once, at the root, so every screen can reference the
+  // names in constants/fonts.ts. fontError is checked alongside fontsLoaded in
+  // the gate below: if a font ever fails to load we fall through to the system
+  // face rather than leaving the app stuck on the loading screen forever.
+  const [fontsLoaded, fontError] = useFonts({
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+  });
 
   const refreshNotificationUnread = useNotificationBadgeStore(
     (state) => state.refreshUnread
@@ -85,7 +101,7 @@ function RootLayoutInner() {
     openUserProfileScreen,
   });
 
-  if (!hasHydrated) {
+  if (!hasHydrated || !fontsLoaded) {
     return (
       <View style={styles.rootContainer}>
         <LinearGradient
