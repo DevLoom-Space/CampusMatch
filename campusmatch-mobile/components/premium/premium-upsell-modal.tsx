@@ -11,7 +11,7 @@ import {
   View,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { BlurView } from "expo-blur";
+import { SolidSurface } from "@/components/ui/solid-surface";
 import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import Svg, { Circle, Defs, Ellipse, LinearGradient as SvgLinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
@@ -837,7 +837,7 @@ export function PremiumUpsellModal({
         >
           <Animated.View style={[styles.absoluteFill, backdropAnimatedStyle]}>
             {Platform.OS === "ios" ? (
-              <BlurView intensity={32} tint="light" style={styles.backdropBlur}>
+              <SolidSurface intensity={32} tint="light" style={styles.backdropBlur}>
                 <View style={styles.backdropTint} />
                 <Svg width={viewportWidth} height={viewportHeight} style={styles.absoluteFill}>
                   <Defs>
@@ -861,7 +861,7 @@ export function PremiumUpsellModal({
                   <Ellipse cx={viewportWidth * 0.68} cy={viewportHeight * 0.66} rx="150" ry="96" fill="url(#heroGlowB)" opacity="0.32" />
                   <Rect x={-30} y={viewportHeight * 0.28} width={viewportWidth + 60} height="1" fill="url(#meshLine)" opacity="0.4" />
                 </Svg>
-              </BlurView>
+              </SolidSurface>
             ) : (
               <View style={styles.backdropBlur}>
                 <View style={styles.backdropAndroidBase} />

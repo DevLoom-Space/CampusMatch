@@ -1,14 +1,15 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, AppState, View, Text, StyleSheet, FlatList, TextInput, Pressable, ActivityIndicator, Image, ImageBackground, PanResponder, Modal, Keyboard, KeyboardAvoidingView, Platform, StyleProp, ViewStyle, InteractionManager, Easing, Dimensions, type GestureResponderEvent } from "react-native";
+import { Animated, AppState, View, Text, StyleSheet, FlatList, TextInput, Pressable, ActivityIndicator, Image, PanResponder, type NativeSyntheticEvent, type TextInputSelectionChangeEventData, Modal, Keyboard, KeyboardAvoidingView, Platform, StyleProp, ViewStyle, InteractionManager, Easing, Dimensions, type GestureResponderEvent } from "react-native";
 
 
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
 import { useIsFocused } from "@react-navigation/native";
 import { MaterialCommunityIcons , MaterialIcons } from "@expo/vector-icons";
-import { BlurView } from "expo-blur";
+import { SolidSurface } from "@/components/ui/solid-surface";
 import { LinearGradient } from "expo-linear-gradient";
+import Svg, { Path } from "react-native-svg";
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
@@ -60,6 +61,9 @@ import { AppAvatar } from "@/components/ui/app-avatar";
 import { formatHandle } from "@/src/profile/format-handle";
 import { ComposerTextField } from "@/components/ui/composer-text-field";
 import { VerifiedBadge } from "@/components/ui/verified-badge";
+import { AppFonts } from "@/constants/fonts";
+import { ChatWallpaper } from "@/components/chat/chat-wallpaper";
+import { EmojiKeyboard, type EmojiType } from "rn-emoji-keyboard";
 import { AppPalette, THEME_BG } from "@/constants/palette";
 import { ChatAccessRestrictionModal } from "@/components/chat/chat-access-restriction-modal";
 import { StoryReplyPreview } from "@/components/chat/story-reply-preview";
@@ -92,25 +96,43 @@ const GlassCard = ({ children, style }: { children?: any; style?: any; intensity
   return <View style={style}>{children}</View>;
 };
 
-const COMMON_EMOJIS = [
-  "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂",
-  "😊", "😇", "🙂", "🙃", "😉", "😌", "😍", "🥰",
-  "😘", "😗", "😚", "😙", "🥲", "😋", "😛", "😜",
-  "🤪", "😝", "😑", "😐", "😒", "😓", "😔", "😕",
-  "🙁", "☹️", "😲", "😞", "😖", "😢", "😭", "😤",
-  "😠", "😡", "🤬", "😈", "👿", "💀", "☠️", "💋",
-  "👋", "🤚", "🖐️", "✋", "🖖", "👌", "🤏", "✌️",
-  "🤞", "🫰", "🤟", "🤘", "🤙", "🫵", "🫶", "👍",
-  "👎", "✊", "👊", "🤛", "🤜", "👏", "🙌", "👐",
-  "🤲", "🤝", "🤜", "🤛", "🎉", "🎊", "🎈", "❤️",
-  "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "🤎",
-  "💔", "💕", "💞", "💓", "💗", "💖", "💘", "💝",
-  "💟", "👫", "👬", "👭", "💏", "👨‍❤️‍💋‍👨", "👩‍❤️‍💋‍👩", "💑",
-  "🎂", "🍰", "🧁", "🍪", "🍩", "🍫", "🍬", "🍭",
-  "🍮", "🍯", "☕", "🍵", "🍶", "🍾", "🍷", "🍸",
-  "🙏", "🤲", "💪", "🦾", "🦿", "🦵", "🦶", "👂",
-  "👃", "🧠", "🦷", "🦴", "🌟", "⭐", "✨", "⚡",
-];
+
+// Palette + layout for the inline emoji keyboard, kept next to the other chat
+// constants so the picker matches the composer rather than the library default.
+const EMOJI_KEYBOARD_THEME = {
+  backdrop: "transparent",
+  knob: "#D8CEEC",
+  container: "#FFFFFF",
+  header: "#6B5C7D",
+  skinTonesContainer: "#F3EEFC",
+  category: {
+    icon: "#9A8CB0",
+    iconActive: "#FFFFFF",
+    container: "#F3EEFC",
+    containerActive: "#6D5DF6",
+  },
+  search: {
+    text: "#2E1E36",
+    placeholder: "#9A8CB0",
+    icon: "#9A8CB0",
+    background: "#F5F1FD",
+    border: "#E6DEF4",
+  },
+} as const;
+
+const EMOJI_KEYBOARD_STYLES = {
+  container: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 0,
+    paddingHorizontal: 4,
+  },
+  searchBar: {
+    container: {
+      borderRadius: 12,
+      marginHorizontal: 8,
+    },
+  },
+} as const;
 
 const REACTION_TRAY_EMOJIS = ["❤️", "👍", "😂", "🔥", "😍", "😮", "😢", "👀"];
 const WS_RECONNECT_MAX_DELAY_MS = 15000;
@@ -135,7 +157,34 @@ const PRESENCE_PING_INTERVAL_MS = 18000;
 const CALL_SCREEN_DEDUPE_WINDOW_MS = 3000;
 const READ_SYNC_THROTTLE_MS = 1200;
 const ENABLE_VERBOSE_CHAT_DEBUG = __DEV__ && (globalThis as any).__CM_CHAT_DEBUG__ === true;
-const CHAT_WALLPAPER_SOURCE = { uri: "../../assets/images/chat-pattern-tile.png" };
+
+type TickProps = { status: "sent" | "delivered" | "read" };
+
+function Tick({ status }: TickProps) {
+  const color = status === "read" ? "#8CF5E0" : "#EDEAFF";
+
+  return (
+    <Svg
+      width={20}
+      height={13}
+      viewBox="0.5 4.5 23 15"
+      fill="none"
+      stroke={color}
+      strokeWidth={2.6}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {status === "sent" ? (
+        <Path d="M4 12.5l5 5l11 -11" />
+      ) : (
+        <>
+          <Path d="M7 12l5 5l10 -10" />
+          <Path d="M2 12l5 5m5 -5l5 -5" />
+        </>
+      )}
+    </Svg>
+  );
+}
 
 type ConnectivityStateSnapshot = {
   isConnected?: boolean | null;
@@ -873,6 +922,7 @@ type ChatComposerProps = {
   onToggleEmojiPanel: () => void;
   onPressInputShell: () => void;
   onInputChange: (value: string) => void;
+  onSelectionChange: (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => void;
   onFocus: () => void;
   onBlur: () => void;
   onToggleAttachMenu: () => void;
@@ -1189,6 +1239,7 @@ const ChatComposer = React.memo(function ChatComposer({
   onToggleEmojiPanel,
   onPressInputShell,
   onInputChange,
+  onSelectionChange,
   onFocus,
   onBlur,
   onToggleAttachMenu,
@@ -1324,7 +1375,7 @@ const ChatComposer = React.memo(function ChatComposer({
       ) : null}
 
       <View style={styles.composerStack}>
-        <BlurView intensity={22} tint="light" style={styles.inputBarBlur}>
+        <SolidSurface intensity={22} tint="light" style={styles.inputBarBlur}>
           <View style={styles.inputBar}>
             <Pressable
               style={[styles.inlineIconButton, composerLocked && styles.inlineIconButtonDisabled]}
@@ -1379,6 +1430,7 @@ const ChatComposer = React.memo(function ChatComposer({
                 placeholderTextColor={COLORS.lightText}
                 value={input}
                 onChangeText={onInputChange}
+                onSelectionChange={onSelectionChange}
                 onFocus={onFocus}
                 onBlur={onBlur}
                 editable={!composerLocked}
@@ -1436,7 +1488,7 @@ const ChatComposer = React.memo(function ChatComposer({
               </Animated.View>
             )}
           </View>
-        </BlurView>
+        </SolidSurface>
       </View>
     </View>
   );
@@ -1445,6 +1497,7 @@ const ChatComposer = React.memo(function ChatComposer({
 type ChatMessageRowProps = {
   message: ChatMessage;
   currentUserId: string;
+  findReplyMessage: (messageId: string) => ChatMessage | undefined;
   normalizedSearch: string;
   otherName: string;
   otherPhoto: string;
@@ -1474,6 +1527,7 @@ type ChatMessageRowProps = {
 const ChatMessageRow = React.memo(function ChatMessageRow({
   message,
   currentUserId,
+  findReplyMessage,
   normalizedSearch,
   otherName,
   otherPhoto,
@@ -1526,6 +1580,17 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
     [message.content, message.message_type]
   );
   const replySnippet = message.reply_to?.snippet || parsedText?.reply || null;
+  const replyMessage = message.reply_to
+    ? findReplyMessage(message.reply_to.id)
+    : undefined;
+  const replySenderName =
+    message.reply_to?.sender_id === currentUserId
+      ? "You"
+      : otherName;
+  const replyIsVoice = message.reply_to?.message_type === "audio";
+  const replyVoiceText = replyIsVoice
+    ? `Voice message · ${formatDuration(replyMessage?.audio_duration)}`
+    : null;
   const audioProgress = useMemo(
     () =>
       message.message_type === "audio" && message.audio_duration
@@ -1606,14 +1671,14 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
     }
 
     if (message.is_read === true || !!message.read_at) {
-      return <MaterialCommunityIcons name="check-all" size={14} color="#34B7F1" />;
+      return <Tick status="read" />;
     }
 
     if (!!message.delivered_at) {
-      return <MaterialCommunityIcons name="check-all" size={14} color="#94A3B8" />;
+      return <Tick status="delivered" />;
     }
 
-    return <MaterialCommunityIcons name="check" size={14} color="#94A3B8" />;
+    return <Tick status="sent" />;
   }, [
     isMine,
     message.delivered_at,
@@ -1793,15 +1858,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
         }}
       >
         <Pressable
-          style={[
-            styles.callLogLineWrap,
-            message.call_status === "missed"
-              ? styles.callLogLineWrapTheirs
-              : isMine
-              ? styles.callLogLineWrapMine
-              : styles.callLogLineWrapTheirs,
-          ]}
-          onPress={() => onPromptCallAgain(otherName)}
+          style={styles.callLogLineWrap}
           onLongPress={handleOpenMessageOptions}
           delayLongPress={180}
         >
@@ -1810,6 +1867,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
             isMine={isMine}
             formattedTime={formattedTime}
             labelText={callStatusLabel}
+            onCallBack={() => onPromptCallAgain(otherName)}
           />
         </Pressable>
       </Animated.View>
@@ -1864,7 +1922,7 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
           <View style={[styles.avatarThumbWrap, styles.avatarThumbWrapGhost]} />
         ) : null}
 
-        <View style={styles.bubbleColumn}>
+        <View style={[styles.bubbleColumn, replySnippet ? styles.bubbleColumnWithQuote : null]}>
           <View
             style={[
               styles.bubble,
@@ -1872,20 +1930,11 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
               message.deleted_for_everyone && styles.systemMessageBubble,
               groupedBubbleStyle,
               isMedia && styles.mediaBubble,
+              replySnippet ? styles.bubbleWithQuote : null,
               message.local_status === "failed" && styles.failedBubble,
               isFocused && styles.focusedBubble,
             ]}
           >
-            {isMine && !message.deleted_for_everyone ? (
-              <LinearGradient
-                colors={["#A855F7", "#4F8DFF"]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.mineBubbleGradient}
-                pointerEvents="none"
-              />
-            ) : null}
-
             {message.story_context && !message.deleted_for_everyone ? (
               <Pressable
                 style={[
@@ -1916,15 +1965,45 @@ const ChatMessageRow = React.memo(function ChatMessageRow({
                     isMine ? styles.replyPreviewAccentMine : styles.replyPreviewAccentTheirs,
                   ]}
                 />
-                <Text
-                  style={[
-                    styles.replyPreviewInBubbleText,
-                    isMine ? styles.replyPreviewTextMine : styles.replyPreviewTextTheirs,
-                  ]}
-                  numberOfLines={1}
-                >
-                  {replySnippet}
-                </Text>
+                <View style={styles.replyPreviewContent}>
+                  <Text
+                    style={[
+                      styles.replyPreviewSender,
+                      isMine ? styles.replyPreviewSenderMine : styles.replyPreviewSenderTheirs,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {replySenderName}
+                  </Text>
+                  {replyIsVoice ? (
+                    <View style={styles.replyVoiceRow}>
+                      <MaterialIcons
+                        name="mic"
+                        size={13}
+                        color={isMine ? "#FFFFFF" : "#3A3560"}
+                      />
+                      <Text
+                        style={[
+                          styles.replyPreviewInBubbleText,
+                          isMine ? styles.replyPreviewTextMine : styles.replyPreviewTextTheirs,
+                        ]}
+                        numberOfLines={2}
+                      >
+                        {replyVoiceText}
+                      </Text>
+                    </View>
+                  ) : (
+                    <Text
+                      style={[
+                        styles.replyPreviewInBubbleText,
+                        isMine ? styles.replyPreviewTextMine : styles.replyPreviewTextTheirs,
+                      ]}
+                      numberOfLines={2}
+                    >
+                      {replySnippet}
+                    </Text>
+                  )}
+                </View>
               </View>
             ) : null}
 
@@ -2208,37 +2287,75 @@ function CallMessageBubble({
   isMine,
   formattedTime,
   labelText,
+  onCallBack,
 }: {
   message: ChatMessage;
   isMine: boolean;
   formattedTime: string;
   labelText: string;
+  onCallBack?: () => void;
 }) {
-  const callTypeLabel = (message.call_type === "video" ? "Video call" : "voice call");
   const status = message.call_status;
-  const textLabel =
-    status === "missed" ? `Missed ${callTypeLabel}` : isMine ? "Outgoing call" : "Incoming call";
+  const isMissed = status === "missed";
+  const isVideo = message.call_type === "video";
 
-  const iconName =
-    status === "missed"
-      ? "phone-missed"
-      : isMine
-      ? "phone"
-      : "phone-incoming";
+  // Use the labelText the caller already computed via formatCallLogLabel.
+  // This component previously rebuilt its own label and ignored the prop,
+  // which collapsed "Call canceled" and "Call ended" into "Incoming call",
+  // and produced the mis-capitalised "Missed Video call" for video.
+  const primaryLabel = labelText;
+  const kindLabel = isVideo ? "Video" : "Voice";
 
-  const iconColor = status === "missed" ? AppPalette.state.danger || "#D9534F" : "#475467";
+  const iconName = isMissed
+    ? (isVideo ? "video-off" : "phone-missed")
+    : isVideo
+    ? "video"
+    : isMine
+    ? "phone-outgoing"
+    : "phone-incoming";
+
+  const accentColor = isMissed ? "#F45F7A" : AppPalette.brand.primary;
 
   return (
-    <View
-      style={[
-        styles.callBubble,
-        isMine ? styles.callBubbleMine : styles.callBubbleTheirs,
-      ]}
-    >
-      <View style={styles.callBubbleRow}>
-        <MaterialCommunityIcons name={iconName as any} size={18} color={iconColor} />
-        <Text style={styles.callBubbleText}>{`${textLabel} • ${formattedTime}`}</Text>
+    <View style={styles.callLogCard}>
+      <View
+        style={[
+          styles.callLogIconChip,
+          isMissed && styles.callLogIconChipMissed,
+        ]}
+      >
+        <MaterialCommunityIcons
+          name={iconName as any}
+          size={15}
+          color={accentColor}
+        />
       </View>
+
+      <View style={styles.callLogTextWrap}>
+        <Text style={styles.callLogTitle} numberOfLines={1}>
+          {primaryLabel}
+        </Text>
+        <Text style={styles.callLogMeta} numberOfLines={1}>
+          {`${kindLabel} · ${formattedTime}`}
+        </Text>
+      </View>
+
+      {onCallBack ? (
+        <Pressable
+          style={({ pressed }) => [
+            styles.callLogAction,
+            pressed && styles.callLogActionPressed,
+          ]}
+          onPress={onCallBack}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel={isMissed ? "Call back" : "Call again"}
+        >
+          <Text style={styles.callLogActionText}>
+            {isMissed ? "Call back" : "Call again"}
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -2635,7 +2752,8 @@ export default function MatchChatScreen() {
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(recorder, 500);
   const recordingSeconds = Math.floor((recorderState.durationMillis || 0) / 1000);
-  const EMOJI_PANEL_HEIGHT = 300;
+  // Taller than the old 300: the library adds a search bar and a category row.
+  const EMOJI_PANEL_HEIGHT = 340;
   const isEmojiPanelActive =
     showEmojiPicker && voiceState === "idle" && !isRecorderTrayVisible;
   const isChatScreenActive = isScreenFocused && isAppActive;
@@ -7328,9 +7446,40 @@ export default function MatchChatScreen() {
     }, TYPING_STOP_DEBOUNCE_MS);
   }, [clearTypingStopTimeout, matchId, sendTypingSignal, stopLocalTyping]);
 
+  // Live cursor position in the composer. Without this the picker always
+  // appended to the end of the message, so inserting an emoji mid-sentence
+  // was impossible — it silently jumped to the end instead.
+  const composerSelectionRef = useRef({ start: 0, end: 0 });
+
+  const handleComposerSelectionChange = useCallback(
+    (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => {
+      const { start, end } = event.nativeEvent.selection;
+      composerSelectionRef.current = { start, end };
+    },
+    []
+  );
+
   const handleEmojiSelect = useCallback((emoji: string) => {
-    setInput((prev) => `${prev}${emoji}`);
+    setInput((prev) => {
+      const { start, end } = composerSelectionRef.current;
+      // Guard against a stale selection pointing past the current text (can
+      // happen right after a send clears the input).
+      const safeStart = Math.max(0, Math.min(start, prev.length));
+      const safeEnd = Math.max(safeStart, Math.min(end, prev.length));
+      const next = `${prev.slice(0, safeStart)}${emoji}${prev.slice(safeEnd)}`;
+      const caret = safeStart + emoji.length;
+      composerSelectionRef.current = { start: caret, end: caret };
+      return next;
+    });
   }, []);
+
+  // rn-emoji-keyboard hands back an EmojiType object, not a bare string.
+  const handleEmojiKeyboardSelect = useCallback(
+    (emojiObject: EmojiType) => {
+      handleEmojiSelect(emojiObject.emoji);
+    },
+    [handleEmojiSelect]
+  );
 
   const removeLastGrapheme = useCallback((value: string) => {
     const SegmenterCtor = (Intl as any)?.Segmenter;
@@ -7375,15 +7524,6 @@ export default function MatchChatScreen() {
       }, 70);
     }, 240);
   }, [clearDeleteRepeat, removeLastGrapheme]);
-
-  const renderEmojiItem = useCallback(
-    ({ item }: { item: string }) => (
-      <Pressable style={styles.emojiItem} onPress={() => handleEmojiSelect(item)}>
-        <Text style={styles.emojiText}>{item}</Text>
-      </Pressable>
-    ),
-    [handleEmojiSelect]
-  );
 
   const playAudioPlayback = useCallback(async (message: ChatMessage, startPositionMs = 0) => {
     if (!message.file_url) return;
@@ -7565,6 +7705,17 @@ export default function MatchChatScreen() {
     const parsedText =
       item.message_type === "text" ? parseReplyBody(item.content || "") : null;
     const replySnippet = item.reply_to?.snippet || parsedText?.reply || null;
+    const replyMessage = item.reply_to
+      ? messageByIdRef.current[item.reply_to.id]
+      : undefined;
+    const replySenderName =
+      item.reply_to?.sender_id === currentUserId
+        ? "You"
+        : displayOtherName;
+    const replyIsVoice = item.reply_to?.message_type === "audio";
+    const replyVoiceText = replyIsVoice
+      ? `Voice message · ${formatDuration(replyMessage?.audio_duration)}`
+      : null;
     const audioProgress =
       item.message_type === "audio" && item.audio_duration
         ? Math.min(
@@ -7589,14 +7740,14 @@ export default function MatchChatScreen() {
       }
 
       if (item.is_read === true || !!item.read_at) {
-        return <MaterialCommunityIcons name="check-all" size={14} color="#34B7F1" />;
+        return <Tick status="read" />;
       }
 
       if (!!item.delivered_at) {
-        return <MaterialCommunityIcons name="check-all" size={14} color="#cbd5e1" />;
+        return <Tick status="delivered" />;
       }
 
-      return <MaterialCommunityIcons name="check" size={14} color="#cbd5e1" />;
+      return <Tick status="sent" />;
     };
 
     const mediaLabel = () => {
@@ -7720,13 +7871,14 @@ export default function MatchChatScreen() {
           </View>
         )}
 
-        <View style={styles.bubbleColumn}>
+        <View style={[styles.bubbleColumn, replySnippet ? styles.bubbleColumnWithQuote : null]}>
           <View
             style={[
               styles.bubble,
               isMine ? styles.mineBubble : styles.theirsBubble,
               item.deleted_for_everyone && styles.systemMessageBubble,
               isMedia && styles.mediaBubble,
+              replySnippet ? styles.bubbleWithQuote : null,
               item.local_status === "failed" && styles.failedBubble,
               isFocused && styles.focusedBubble,
             ]}
@@ -7754,15 +7906,45 @@ export default function MatchChatScreen() {
                   isMine ? styles.replyPreviewAccentMine : styles.replyPreviewAccentTheirs,
                 ]}
               />
-              <Text
-                style={[
-                  styles.replyPreviewInBubbleText,
-                  isMine ? styles.replyPreviewTextMine : styles.replyPreviewTextTheirs,
-                ]}
-                numberOfLines={1}
-              >
-                {replySnippet}
-              </Text>
+              <View style={styles.replyPreviewContent}>
+                <Text
+                  style={[
+                    styles.replyPreviewSender,
+                    isMine ? styles.replyPreviewSenderMine : styles.replyPreviewSenderTheirs,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {replySenderName}
+                </Text>
+                {replyIsVoice ? (
+                  <View style={styles.replyVoiceRow}>
+                    <MaterialIcons
+                      name="mic"
+                      size={13}
+                      color={isMine ? "#FFFFFF" : "#3A3560"}
+                    />
+                    <Text
+                      style={[
+                        styles.replyPreviewInBubbleText,
+                        isMine ? styles.replyPreviewTextMine : styles.replyPreviewTextTheirs,
+                      ]}
+                      numberOfLines={2}
+                    >
+                      {replyVoiceText}
+                    </Text>
+                  </View>
+                ) : (
+                  <Text
+                    style={[
+                      styles.replyPreviewInBubbleText,
+                      isMine ? styles.replyPreviewTextMine : styles.replyPreviewTextTheirs,
+                    ]}
+                    numberOfLines={2}
+                  >
+                    {replySnippet}
+                  </Text>
+                )}
+              </View>
             </View>
           ) : null}
 
@@ -7964,6 +8146,7 @@ export default function MatchChatScreen() {
       <ChatMessageRow
         message={message}
         currentUserId={currentUserId}
+        findReplyMessage={(messageId) => messageByIdRef.current[messageId]}
         normalizedSearch={normalizedSearch}
         otherName={displayOtherName}
         otherPhoto={displayOtherPhoto}
@@ -8192,7 +8375,7 @@ export default function MatchChatScreen() {
         }
       }}
     >
-      <BlurView intensity={24} tint="light" style={styles.headerBlur}>
+      <SolidSurface intensity={24} tint="light" style={styles.headerBlur}>
         <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
           <Pressable
             style={styles.backButton}
@@ -8309,7 +8492,7 @@ export default function MatchChatScreen() {
             </Pressable>
           </View>
         </View>
-      </BlurView>
+      </SolidSurface>
     </View>
   ), [
     headerProfile,
@@ -8354,18 +8537,20 @@ export default function MatchChatScreen() {
           </View>
         </View>
         {showEmojiPicker ? (
-          <FlatList
-            data={COMMON_EMOJIS}
-            keyExtractor={(item, index) => index.toString()}
-            numColumns={8}
-            keyboardShouldPersistTaps="handled"
-            removeClippedSubviews
-            initialNumToRender={48}
-            maxToRenderPerBatch={56}
-            windowSize={5}
-            scrollEnabled={true}
-            contentContainerStyle={styles.emojiGridContent}
-            renderItem={renderEmojiItem}
+          <EmojiKeyboard
+            onEmojiSelected={handleEmojiKeyboardSelect}
+            enableSearchBar
+            enableRecentlyUsed
+            categoryPosition="bottom"
+            emojiSize={28}
+            // The panel already has its own title row above, so the library's
+            // category-name header would duplicate it.
+            hideHeader
+            // The panel sits above the composer inside the safe area already;
+            // the library adding its own inset pushes the grid off-screen.
+            disableSafeArea
+            theme={EMOJI_KEYBOARD_THEME}
+            styles={EMOJI_KEYBOARD_STYLES}
           />
         ) : null}
       </View>
@@ -8490,12 +8675,8 @@ export default function MatchChatScreen() {
   }
 
   return (
-    <ImageBackground
-      source={CHAT_WALLPAPER_SOURCE}
-      resizeMode="repeat"
-      style={styles.wallpaperBg}
-      imageStyle={styles.wallpaperImage}
-    >
+    <View style={styles.wallpaperBg}>
+      <ChatWallpaper />
       <View style={styles.wallpaperOverlay}>
         <SafeAreaView style={styles.container} edges={["left", "right", "bottom"]}>
           <KeyboardAvoidingView
@@ -8761,6 +8942,15 @@ export default function MatchChatScreen() {
                 styles.bottomDock,
                 {
                   paddingBottom: composerBottomInset,
+                  transform: [
+                    {
+                      translateY: composerKeyboardOffsetAnim.interpolate({
+                        inputRange: [0, 1000],
+                        outputRange: [0, -1000],
+                        extrapolate: "clamp",
+                      }),
+                    },
+                  ],
                 },
               ]}
             >
@@ -8792,6 +8982,7 @@ export default function MatchChatScreen() {
               onToggleEmojiPanel={toggleEmojiPanel}
               onPressInputShell={focusComposerInput}
               onInputChange={handleComposerInputChange}
+              onSelectionChange={handleComposerSelectionChange}
               onFocus={handleComposerFocus}
               onBlur={handleComposerBlur}
               onToggleAttachMenu={toggleAttachMenu}
@@ -9284,17 +9475,16 @@ export default function MatchChatScreen() {
         />
         </SafeAreaView>
       </View>
-    </ImageBackground>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  wallpaperBg: { flex: 1, backgroundColor: "#F8F7FF" },
-  wallpaperImage: { opacity: 0.05 },
+  wallpaperBg: { flex: 1, backgroundColor: "#F6F2FE" },
   wallpaperOverlay: {
     flex: 1,
-    backgroundColor: "rgba(248,247,255,0.12)",
+    backgroundColor: "transparent",
   },
   container: { flex: 1, backgroundColor: "transparent" },
   loadingContainer: { flex: 1, backgroundColor: "#F8FAFF" },
@@ -9711,17 +9901,21 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    borderRadius: 11,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    marginBottom: 8,
+    alignSelf: "stretch",
+    width: "100%",
+    maxWidth: "100%",
+    borderRadius: 14,
+    paddingLeft: 8,
+    paddingRight: 12,
+    paddingVertical: 7,
+    marginBottom: 4,
     overflow: "hidden",
   },
   replyPreviewInBubbleMine: {
-    backgroundColor: "rgba(255,255,255,0.22)",
+    backgroundColor: "rgba(255,255,255,0.16)",
   },
   replyPreviewInBubbleTheirs: {
-    backgroundColor: "rgba(139,92,246,0.08)",
+    backgroundColor: "#F1EDFF",
   },
   replyPreviewAccent: {
     width: 3,
@@ -9729,21 +9923,42 @@ const styles = StyleSheet.create({
     borderRadius: 2,
   },
   replyPreviewAccentMine: {
-    backgroundColor: "rgba(255,255,255,0.78)",
+    backgroundColor: "#D9D3FF",
   },
   replyPreviewAccentTheirs: {
-    backgroundColor: "rgba(139,92,246,0.5)",
+    backgroundColor: "#6D5BF6",
+  },
+  replyPreviewContent: {
+    flex: 1,
+    minWidth: 0,
+  },
+  replyPreviewSender: {
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  replyPreviewSenderMine: {
+    color: "#EDEAFF",
+  },
+  replyPreviewSenderTheirs: {
+    color: "#5F4FEC",
+  },
+  replyVoiceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginTop: 1,
   },
   replyPreviewInBubbleText: {
     flex: 1,
-    fontSize: 12,
-    fontWeight: "600",
+    minWidth: 0,
+    fontSize: 14,
+    fontWeight: "400",
   },
   replyPreviewTextMine: {
-    color: "rgba(255,255,255,0.82)",
+    color: "#FFFFFF",
   },
   replyPreviewTextTheirs: {
-    color: "rgba(86,76,106,0.78)",
+    color: "#3A3560",
   },
   avatarThumbWrap: { width: 32, alignItems: "center", alignSelf: "flex-end", paddingBottom: 2 },
   avatarThumbWrapGhost: {
@@ -9766,6 +9981,10 @@ const styles = StyleSheet.create({
   bubbleColumn: {
     maxWidth: "80%",
   },
+  bubbleColumnWithQuote: {
+    minWidth: 180,
+    maxWidth: "75%",
+  },
   bubble: {
     borderRadius: 24,
     minHeight: 38,
@@ -9780,6 +9999,9 @@ const styles = StyleSheet.create({
     elevation: 3,
     overflow: "hidden",
   },
+  bubbleWithQuote: {
+    padding: 6,
+  },
   mineBubbleGradient: {
     ...StyleSheet.absoluteFillObject,
   },
@@ -9792,7 +10014,10 @@ const styles = StyleSheet.create({
     transform: [{ scale: 1 }],
   },
   mineBubble: {
-    backgroundColor: "transparent",
+    // Solid brand purple. Previously transparent with a LinearGradient overlay
+    // (#A855F7 -> #4F8DFF), which drifted from the brand and cost an extra
+    // layer per outgoing bubble.
+    backgroundColor: "#6D5DF6",
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     borderBottomLeftRadius: 24,
@@ -9907,21 +10132,66 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 4,
   },
-  callLogActionText: {
-    color: "#8D96A7",
-    fontSize: 11,
-    fontWeight: "500",
-  },
   callLogLineWrap: {
-    alignSelf: "flex-start",
+    alignSelf: "center",
     paddingVertical: 6,
     paddingHorizontal: 6,
+    maxWidth: "92%",
   },
-  callLogLineWrapMine: {
-    alignSelf: "flex-end",
+  callLogCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#EDE5F7",
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    shadowColor: "#4A2B6B",
+    shadowOpacity: 0.07,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
-  callLogLineWrapTheirs: {
-    alignSelf: "flex-start",
+  callLogIconChip: {
+    width: 28,
+    height: 28,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#EFEAFD",
+  },
+  callLogIconChipMissed: {
+    backgroundColor: "#FDE7EC",
+  },
+  callLogTextWrap: {
+    flexShrink: 1,
+  },
+  callLogTitle: {
+    fontFamily: AppFonts.bodySemiBold,
+    fontSize: 12.5,
+    color: AppPalette.text.primary,
+  },
+  callLogMeta: {
+    fontFamily: AppFonts.body,
+    fontSize: 10.5,
+    color: AppPalette.text.secondary,
+    marginTop: 1,
+  },
+  callLogAction: {
+    borderRadius: 999,
+    backgroundColor: "#EEEAFE",
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+  },
+  callLogActionPressed: {
+    opacity: 0.82,
+  },
+  callLogActionText: {
+    fontFamily: AppFonts.bodySemiBold,
+    fontSize: 11,
+    color: AppPalette.brand.primary,
   },
   callLogLine: {
     flexDirection: "row",
@@ -10067,7 +10337,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   chatInlineMediaTickWrap: {
-    marginLeft: 6,
+    marginLeft: 4,
   },
   imageViewerHeader: {
     width: "100%",
@@ -10203,7 +10473,7 @@ const styles = StyleSheet.create({
   timestamp: { color: "rgba(100,116,139,0.78)", fontSize: 10, fontWeight: "500" },
   mineTimestamp: { color: "rgba(255,255,255,0.82)", fontSize: 10, fontWeight: "500" },
   tickWrap: {
-    marginLeft: 4,
+    marginLeft: 0,
     alignItems: "flex-end",
     justifyContent: "center",
   },
@@ -10509,21 +10779,6 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
   },
 
-  emojiGridContent: {
-    padding: 8,
-    paddingBottom: 20,
-  },
-  emojiItem: {
-    flex: 1 / 8,
-    aspectRatio: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    borderRadius: 8,
-    margin: 4,
-  },
-  emojiText: {
-    fontSize: 28,
-  },
 
   // ── Pending Attachment Card (New WhatsApp Style)
   pendingAttachmentCardNew: {
@@ -10778,7 +11033,7 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.68)",
-    backgroundColor: "rgba(255,255,255,0.52)",
+    backgroundColor: "#FCF8FF",
     shadowColor: "#0F172A",
     shadowOpacity: 0.12,
     shadowRadius: 18,
@@ -10791,7 +11046,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.72)",
     borderRadius: 24,
-    backgroundColor: "rgba(255,255,255,0.6)",
+    backgroundColor: "#FFFFFF",
     flexDirection: "row",
     alignItems: "flex-end",
     paddingHorizontal: 12,
@@ -10825,6 +11080,8 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     textAlignVertical: "top",
     color: COLORS.text,
+    opacity: 1,
+    includeFontPadding: true,
     fontSize: 15.5,
     fontWeight: "500",
   },

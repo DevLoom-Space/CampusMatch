@@ -1,8 +1,8 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { Stack, usePathname, useRouter } from "expo-router";
-import { LinearGradient } from "expo-linear-gradient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
   useFonts,
@@ -23,12 +23,6 @@ import { useNotificationRefresh } from "@/src/notifications/use-notification-ref
 import { usePushNotificationBootstrap } from "@/src/notifications/use-push-notification-bootstrap";
 import { useChatThreadVisibility } from "@/src/navigation/use-chat-thread-visibility";
 import { useOpenUserProfileScreen } from "@/src/navigation/use-open-user-profile-screen";
-import {
-  DYNAMIC_MESH_BOTTOM_RIGHT,
-  DYNAMIC_MESH_TOP_LEFT,
-  DYNAMIC_MESH_TOP_LEFT_STRONG,
-  DYNAMIC_MESH_MID,
-} from "@/constants/palette";
 
 function RootLayoutInner() {
   const router = useRouter();
@@ -41,7 +35,7 @@ function RootLayoutInner() {
   // names in constants/fonts.ts. fontError is checked alongside fontsLoaded in
   // the gate below: if a font ever fails to load we fall through to the system
   // face rather than leaving the app stuck on the loading screen forever.
-  const [fontsLoaded, fontError] = useFonts({
+  const [fontsLoaded] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
     Inter_600SemiBold,
@@ -55,6 +49,10 @@ function RootLayoutInner() {
   const refreshChatUnread = useChatUnreadStore((state) => state.refreshUnread);
 
   const pathnameRef = useRef(pathname);
+
+  useEffect(() => {
+    pathnameRef.current = pathname;
+  }, [pathname]);
 
   const { refreshNotifications } = useNotificationRefresh({
     authUserId,
@@ -104,14 +102,6 @@ function RootLayoutInner() {
   if (!hasHydrated || !fontsLoaded) {
     return (
       <View style={styles.rootContainer}>
-        <LinearGradient
-          colors={[DYNAMIC_MESH_TOP_LEFT, DYNAMIC_MESH_BOTTOM_RIGHT]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={StyleSheet.absoluteFillObject}
-        />
-        <View style={styles.meshOrbTopLeft} />
-        <View style={styles.meshOrbBottomRight} />
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="small" color="#F45F7A" />
           <Text style={{ marginTop: 8, color: "#3D3046", fontWeight: "600" }}>
@@ -124,27 +114,15 @@ function RootLayoutInner() {
 
   return (
     <View style={styles.rootContainer}>
-      <LinearGradient
-        colors={[
-          DYNAMIC_MESH_TOP_LEFT_STRONG,
-          DYNAMIC_MESH_MID,
-          DYNAMIC_MESH_TOP_LEFT,
-          DYNAMIC_MESH_BOTTOM_RIGHT,
-        ]}
-        locations={[0, 0.06, 0.14, 1]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={StyleSheet.absoluteFillObject}
-      />
-      <View style={styles.meshOrbTopLeft} />
-      <View style={styles.meshOrbBottomRight} />
       <Stack
         screenOptions={{
           headerShown: false,
-          contentStyle: { backgroundColor: "transparent" },
+          contentStyle: { backgroundColor: "#F5F1FB" },
         }}
       >
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="Profile" />
+        <Stack.Screen name="bookmarks" />
         <Stack.Screen name="chat/new" />
         <Stack.Screen name="chat/requests" />
         <Stack.Screen name="premium" />
@@ -161,42 +139,26 @@ function RootLayoutInner() {
 
 export default function RootLayout() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <NotificationProvider>
-        <SafeAreaProvider>
-          <RootLayoutInner />
-        </SafeAreaProvider>
-      </NotificationProvider>
-    </QueryClientProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <QueryClientProvider client={queryClient}>
+        <NotificationProvider>
+          <SafeAreaProvider>
+            <RootLayoutInner />
+          </SafeAreaProvider>
+        </NotificationProvider>
+      </QueryClientProvider>
+    </GestureHandlerRootView>
   );
 }
 
 const styles = StyleSheet.create({
   rootContainer: {
     flex: 1,
-    backgroundColor: "transparent",
+    backgroundColor: "#F5F1FB",
   },
   loadingContainer: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-  },
-  meshOrbTopLeft: {
-    position: "absolute",
-    top: -110,
-    left: -60,
-    width: 340,
-    height: 340,
-    borderRadius: 170,
-    backgroundColor: DYNAMIC_MESH_TOP_LEFT_STRONG,
-  },
-  meshOrbBottomRight: {
-    position: "absolute",
-    right: -96,
-    bottom: -120,
-    width: 300,
-    height: 300,
-    borderRadius: 150,
-    backgroundColor: DYNAMIC_MESH_BOTTOM_RIGHT,
   },
 });

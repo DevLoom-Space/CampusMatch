@@ -76,6 +76,7 @@ class HomeFeedView(generics.ListAPIView):
                 see_fewer_author_ids.add(author_id)
 
         eligible_author_ids = matched_user_ids | following_user_ids | liked_user_ids
+        eligible_author_ids.add(user.id)
         eligible_author_ids -= muted_author_ids
 
         if not eligible_author_ids:
@@ -87,6 +88,7 @@ class HomeFeedView(generics.ListAPIView):
             Post.objects.filter(author_id__in=eligible_author_ids)
             .annotate(
                 relationship_priority=Case(
+                    When(author_id=user.id, then=Value(4)),
                     When(author_id__in=matched_user_ids, then=Value(3)),
                     When(author_id__in=following_user_ids, then=Value(2)),
                     When(author_id__in=liked_user_ids, then=Value(1)),

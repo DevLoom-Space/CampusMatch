@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
-  Keyboard,
   Image,
   Pressable,
   RefreshControl,
@@ -19,7 +18,7 @@ import { useFocusEffect } from "@react-navigation/native";
 import { router } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { BlurView } from "expo-blur";
+import { SolidSurface } from "@/components/ui/solid-surface";
 import * as ImagePicker from "expo-image-picker";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -28,7 +27,6 @@ import { AppPalette, DYNAMIC_MESH_TOP_LEFT, DYNAMIC_MESH_BOTTOM_RIGHT, SCREEN_TI
 import { ProfilePhotoEditorModal } from "@/components/profile-editor/profile-photo-editor-modal";
 import { useAuthStore } from "@/src/api/store/authStore";
 import { useNotificationBadgeStore } from "@/src/notifications/notification-badge-store";
-import { useTabReselect } from "@/src/navigation/use-tab-reselect";
 import { getMe } from "@/src/api/auth";
 import {
   createProfilePhoto,
@@ -451,14 +449,6 @@ export default function ProfileScreen() {
       };
     }, [fetchProfile])
   );
-
-  const handleActiveTabReselect = useCallback(() => {
-    Keyboard.dismiss();
-    setEditOpen(false);
-    scrollRef.current?.scrollTo({ y: 0, animated: true });
-  }, []);
-
-  useTabReselect("profile", handleActiveTabReselect);
 
   const handleLogout = useCallback(() => {
     clearNotificationState();
@@ -1223,6 +1213,14 @@ export default function ProfileScreen() {
                   tone="blue"
                   onPress={() => router.push("/my-posts" as any)}
                 />
+                <MeListRow
+                  icon="bookmark"
+                  title="Bookmarks"
+                  subtitle="View and manage your saved posts"
+                  tone="purple"
+                  showDivider
+                  onPress={() => router.push("/bookmarks" as any)}
+                />
               </View>
             </View>
 
@@ -1324,7 +1322,7 @@ export default function ProfileScreen() {
           },
         ]}
       >
-        <BlurView intensity={92} style={StyleSheet.absoluteFillObject} />
+        <SolidSurface style={StyleSheet.absoluteFillObject} />
         <LinearGradient
           colors={["rgba(255,255,255,0.82)", "rgba(255,248,253,0.76)"]}
           start={{ x: 0, y: 0 }}

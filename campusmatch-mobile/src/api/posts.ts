@@ -43,6 +43,7 @@ export interface Post {
   likes_count: number;
   comments_count: number;
   is_liked: boolean;
+  is_saved?: boolean;
   my_reaction?: PostReactionType | null;
   reaction_counts?: PostReactionCount[];
   comments: Comment[];
@@ -306,7 +307,7 @@ export const preloadProfileTimelinePosts = async (
 export const createPost = async (data: CreatePostData) => {
   const response = await api.post("/posts/", data);
   invalidatePostFeedCache();
-  return response.data;
+  return response.data as Post;
 };
 
 export const updatePost = async (postId: string, data: { caption: string }) => {
@@ -367,6 +368,20 @@ export const likePost = async (
     my_reaction: PostReactionType | null;
     reaction_counts: PostReactionCount[];
   };
+
+};
+
+export const savePost = async (postId: string) => {
+  const response = await api.post(`/posts/${postId}/save/`);
+  invalidatePostFeedCache();
+  return response.data as { is_saved: boolean };
+};
+
+export const getSavedPosts = async (page: number = 1) => {
+  const response = await api.get("/posts/saved/", {
+    params: { page },
+  });
+  return normalizePostsResponse(response.data as PostsListResponse);
 };
 
 /**

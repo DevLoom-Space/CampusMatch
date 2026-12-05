@@ -3,8 +3,9 @@ import os
 from django.contrib import admin
 from django.urls import path, include, re_path
 from django.conf import settings
-from django.views.static import serve
 from rest_framework_simplejwt.views import TokenRefreshView
+
+from config.media import serve_media
 
 
 urlpatterns = [
@@ -37,7 +38,7 @@ if settings.DEBUG or SERVE_MEDIA_VIA_DJANGO:
     urlpatterns += [
         re_path(
             rf"^{media_prefix}(?P<path>.*)$",
-            serve,
+            serve_media,
             {"document_root": settings.MEDIA_ROOT},
         )
     ]

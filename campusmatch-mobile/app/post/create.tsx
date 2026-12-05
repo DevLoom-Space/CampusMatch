@@ -20,7 +20,7 @@ import { AuroraBackground } from "@/components/ui/aurora-background";
 import { THEME_BG } from "@/constants/palette";
 import { createPost, uploadPostMedia } from "../../src/api/posts";
 import { useQueryClient } from "@tanstack/react-query";
-import { goBackOrFallback } from "@/src/navigation/go-back";
+import { router } from "expo-router";
 
 const COLORS = {
   text: "#1F2430",
@@ -45,6 +45,8 @@ export default function CreatePostScreen() {
     kind: "image" | "video";
     mimeType?: string;
     fileName?: string;
+    fileSize?: number;
+    duration?: number;
   } | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -66,17 +68,26 @@ export default function CreatePostScreen() {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ["images", "videos"],
       quality: 0.9,
-      allowsEditing: true,
-      aspect: [1, 1],
+      allowsEditing: false,
     });
 
     if (!result.canceled && result.assets?.length) {
       const asset = result.assets[0];
+      const mimeType = asset.mimeType || undefined;
+      if (mimeType?.startsWith("audio/")) {
+        Alert.alert(
+          "Audio posts aren't supported",
+          "CampusMatch posts currently support photos and videos, not standalone audio files."
+        );
+        return;
+      }
       setSelectedMedia({
         uri: asset.uri,
         kind: asset.type === "video" ? "video" : "image",
-        mimeType: asset.mimeType || undefined,
+        mimeType,
         fileName: asset.fileName || undefined,
+        fileSize: asset.fileSize || undefined,
+        duration: asset.duration || undefined,
       });
     }
   };
@@ -93,6 +104,24 @@ export default function CreatePostScreen() {
       let videoUrl: string | undefined;
 
       if (selectedMedia) {
+        const maxBytes =
+          selectedMedia.kind === "video"
+            ? 100 * 1024 * 1024
+            : 10 * 1024 * 1024;
+        if (
+          typeof selectedMedia.fileSize === "number" &&
+          selectedMedia.fileSize > maxBytes
+        ) {
+          Alert.alert(
+            "File too large",
+            selectedMedia.kind === "video"
+              ? "Choose a video smaller than 100 MB."
+              : "Choose a photo smaller than 10 MB."
+          );
+          setSaving(false);
+          return;
+        }
+
         const uploaded = await uploadPostMedia({
           uri: selectedMedia.uri,
           name:
@@ -110,7 +139,7 @@ export default function CreatePostScreen() {
         }
       }
 
-      await createPost({
+      const createdPost = await createPost({
         caption: caption.trim(),
         photo_urls: photoUrls,
         video_url: videoUrl,
@@ -121,12 +150,18 @@ export default function CreatePostScreen() {
       void queryClient.invalidateQueries({ queryKey: ["myPosts"] });
       void queryClient.invalidateQueries({ queryKey: ["profilePosts"] });
 
-      goBackOrFallback({
-        signedInFallback: "/(tabs)/home",
-        signedOutFallback: "/login",
-      });
+      router.navigate({
+        pathname: "/(tabs)/home",
+        params: { focusPostId: String(createdPost.id) },
+      } as any);
     } catch (err: any) {
-      Alert.alert("Failed", err?.response?.data?.detail || "Could not publish post.");
+      const data = err?.response?.data;
+      const detail =
+        (typeof data?.detail === "string" && data.detail) ||
+        (typeof data?.error === "string" && data.error) ||
+        (Array.isArray(data?.non_field_errors) && data.non_field_errors[0]) ||
+        "Could not publish post.";
+      Alert.alert("Failed", String(detail));
     } finally {
       setSaving(false);
     }

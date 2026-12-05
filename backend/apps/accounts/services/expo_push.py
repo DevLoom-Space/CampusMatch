@@ -41,41 +41,50 @@ def send_expo_push(
         payload["channelId"] = channel_id
 
     try:
-        resp = requests.post(EXPO_PUSH_URL, json=payload, timeout=15)
+        resp = requests.post(EXPO_PUSH_URL, json=payload, timeout=10)
         if resp.status_code >= 400:
             logger.warning(
-                "Expo push error status=%s body=%s",
+                "Expo push request failed status=%s",
                 resp.status_code,
-                (resp.text or "")[:300],
             )
             return {
                 "ok": False,
                 "error": f"http_{resp.status_code}",
                 "status_code": resp.status_code,
-                "response": resp.text,
             }
 
-        payload = {}
         try:
-            payload = resp.json()
-        except Exception:
-            payload = {}
-
-        errors = payload.get("errors") if isinstance(payload, dict) else None
-        if errors:
+            response_payload = resp.json()
+        except ValueError:
             return {
                 "ok": False,
-                "error": str(errors),
+                "error": "invalid_expo_response",
                 "status_code": resp.status_code,
-                "response": payload,
+            }
+
+        ticket = {}
+        if isinstance(response_payload, dict):
+            ticket = (response_payload.get("data") or {}) if isinstance(
+                response_payload.get("data"), dict
+            ) else {}
+            errors = response_payload.get("errors")
+        else:
+            errors = None
+        if errors or ticket.get("status") == "error":
+            error_code = str(ticket.get("details", {}).get("error") or "")
+            return {
+                "ok": False,
+                "error": error_code or str(errors or "expo_ticket_error"),
+                "status_code": resp.status_code,
+                "invalid_token": error_code == "DeviceNotRegistered",
             }
 
         return {
             "ok": True,
             "error": "",
             "status_code": resp.status_code,
-            "response": payload,
+            "ticket_id": ticket.get("id"),
         }
-    except Exception as e:
-        logger.warning("Expo push exception error=%s", str(e))
-        return {"ok": False, "error": str(e), "status_code": None}
+    except requests.RequestException as exc:
+        logger.warning("Expo push request exception type=%s", type(exc).__name__)
+        return {"ok": False, "error": "request_failed", "status_code": None}

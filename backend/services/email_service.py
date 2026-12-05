@@ -40,6 +40,7 @@ def send_templated_email(
         "from_email": getattr(
             settings, "DEFAULT_FROM_EMAIL", "noreply@campusmatch.com"
         ),
+        "action_url": getattr(settings, "CAMPUSMATCH_APP_URL", "campusmatch://"),
         **(context or {}),
     }
 
@@ -86,7 +87,8 @@ def send_verification_email(
             "expiry_minutes": expiry_minutes,
             "preview_text": "Confirm your account with your one-time code.",
             "email_title": "Verify your email",
-            "email_subtitle": "Use this code to finish confirming your CampusMatch account.",
+            "email_subtitle": f"Hey {display_name}, use this code to finish confirming your CampusMatch account.",
+            "action_url": getattr(settings, "CAMPUSMATCH_APP_URL", "campusmatch://"),
         },
         fail_silently=False,
     )
@@ -114,7 +116,8 @@ def send_password_reset_email(
             "expiry_minutes": expiry_minutes,
             "preview_text": "Use this one-time code to reset your password.",
             "email_title": "Reset your password",
-            "email_subtitle": "We received a request to reset your CampusMatch password.",
+            "email_subtitle": f"Hey {display_name}, we received a request to reset your CampusMatch password. Never share this code with anyone.",
+            "action_url": getattr(settings, "CAMPUSMATCH_APP_URL", "campusmatch://"),
         },
         fail_silently=False,
     )
@@ -135,7 +138,8 @@ def send_welcome_email(user, recipient_email: str | None = None):
             "display_name": display_name,
             "preview_text": "Welcome to CampusMatch. Your campus social life starts here.",
             "email_title": "Welcome aboard",
-            "email_subtitle": "Your profile is live. Start chatting and discovering your campus circle.",
+            "email_subtitle": f"Hey {display_name}, your profile is live. Start chatting and discovering your campus circle.",
+            "action_url": getattr(settings, "CAMPUSMATCH_APP_URL", "campusmatch://"),
         },
         fail_silently=False,
     )
@@ -163,8 +167,9 @@ def send_notification_email(
             "display_name": display_name,
             "preview_text": message,
             "email_title": heading,
-            "email_subtitle": message,
+            "email_subtitle": f"Hey {display_name}, {message}",
             "notification_message": message,
+            "action_url": getattr(settings, "CAMPUSMATCH_APP_URL", "campusmatch://"),
         },
         fail_silently=False,
     )

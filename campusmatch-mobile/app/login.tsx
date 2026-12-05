@@ -18,18 +18,26 @@ import {
   Easing,
 } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
-import { MaterialIcons } from "@expo/vector-icons";
+import { FontAwesome, MaterialIcons } from "@expo/vector-icons";
+import * as WebBrowser from "expo-web-browser";
+import { useAuthRequest } from "expo-auth-session/providers/google";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
 import { AuroraBackground } from "@/components/ui/aurora-background";
 import { THEME_BG, AppPalette } from "@/constants/palette";
 
-import { loginUser } from "../src/api/auth";
+import { getMe, googleAuth, loginUser } from "../src/api/auth";
 import { getProfile, isProfileSetupComplete } from "../src/api/profile";
 import { useAuthStore } from "@/src/api/store/authStore";
 
 const APP_LOGO_SOURCE = require("@/assets/branding/logo.png");
+
+WebBrowser.maybeCompleteAuthSession();
+
+const GOOGLE_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || "";
+const GOOGLE_ANDROID_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || "";
+const GOOGLE_IOS_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || "";
 
 const COLORS = {
   primary: "#8D6AD9",
@@ -182,6 +190,61 @@ export default function LoginScreen() {
   const [emailError, setEmailError] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [googleLoading, setGoogleLoading] = useState(false);
+
+  const hasPlatformGoogleClientId = Platform.select({
+    android: !!GOOGLE_ANDROID_CLIENT_ID,
+    ios: !!GOOGLE_IOS_CLIENT_ID,
+    default: !!GOOGLE_WEB_CLIENT_ID,
+  });
+
+  const googleAuthConfigured = !!hasPlatformGoogleClientId;
+
+
+
+const [googleRequest, googleResponse, promptGoogleAuth] = useAuthRequest({
+  scopes: ["profile", "email"],
+  webClientId: GOOGLE_WEB_CLIENT_ID || undefined,
+  androidClientId: GOOGLE_ANDROID_CLIENT_ID || undefined,
+  iosClientId: GOOGLE_IOS_CLIENT_ID || undefined,
+  redirectUri:"com.devloom.campusmatch:/oauthredirect",
+});
+
+
+useEffect(() => {
+  console.log(
+    "[GOOGLE DEBUG] Auth response type:",
+    googleResponse?.type ?? "waiting"
+  );
+}, [googleResponse]);
+
+
+useEffect(() => {
+  if (!googleRequest) return;
+
+  console.log(
+    "[GOOGLE DEBUG] Configured redirect:",
+    googleRequest.redirectUri
+  );
+
+  const authUrl = googleRequest.url;
+
+  if (authUrl) {
+    const redirectParam = authUrl.match(/[?&]redirect_uri=([^&]+)/)?.[1];
+
+    console.log(
+      "[GOOGLE DEBUG] Actual request redirect:",
+      redirectParam ? decodeURIComponent(redirectParam) : "Not found"
+    );
+  } else {
+    console.log("[GOOGLE DEBUG] Authorization URL not generated yet");
+  }
+}, [googleRequest]);
+
+
+
+
+
 
   useEffect(() => {
     let mounted = true;
@@ -216,6 +279,58 @@ export default function LoginScreen() {
       mounted = false;
     };
   }, [prefillEmail]);
+
+  useEffect(() => {
+    if (googleResponse?.type !== "success") {
+      return;
+    }
+
+    const idToken = googleResponse.authentication?.idToken;
+    if (!idToken) {
+      setGoogleLoading(false);
+      setSubmitError("Could not retrieve a Google ID token. Please try again.");
+      return;
+    }
+
+    const exchangeGoogleToken = async () => {
+      try {
+        setGoogleLoading(true);
+        const data = await googleAuth({ id_token: idToken });
+        setTokens(data.access, data.refresh, true);
+
+        const me = await getMe();
+        if (!me.is_email_verified) {
+          router.replace({
+            pathname: "/verify-email" as any,
+            params: { prefillEmail: me.email || "", codeSent: "0" },
+          });
+          return;
+        }
+        if (!me.is_verified || !me.campus) {
+          router.replace("/verify-campus" as any);
+          return;
+        }
+        const profile = await getProfile();
+        if (!isProfileSetupComplete(profile)) {
+          router.replace("/profile-setup");
+          return;
+        }
+        router.replace("/(tabs)/home");
+      } catch (error: any) {
+  const backend = error?.response?.data;
+  const detail = backend?.detail;
+  const message =
+    (typeof detail === "string" ? detail : detail?.[0]) ||
+    backend?.email?.[0] ||
+    "Google sign-in is not available right now.";
+  setSubmitError(String(message));
+} finally {
+  setGoogleLoading(false);
+}
+    };
+
+    void exchangeGoogleToken();
+  }, [googleResponse, setTokens]);
 
   const animateLoginButton = useCallback(
     (pressed: boolean) => {
@@ -426,6 +541,23 @@ export default function LoginScreen() {
       setLoading(false);
     }
   }, [animateInvalidSubmit, email, password, rememberMe, persistRememberMe, setTokens]);
+
+  const handleGoogleLogin = useCallback(async () => {
+    if (!googleAuthConfigured) {
+      setSubmitError("Google sign-in is not configured yet.");
+      return;
+    }
+    if (loading || googleLoading) return;
+    try {
+      setGoogleLoading(true);
+      setSubmitError(null);
+      await promptGoogleAuth();
+    } catch {
+      setSubmitError("Could not open Google sign-in. Please try again.");
+    } finally {
+      setGoogleLoading(false);
+    }
+  }, [googleAuthConfigured, googleLoading, loading, promptGoogleAuth]);
 
   const openForgotPassword = useCallback(() => {
     const normalizedEmail = email.trim().toLowerCase();
@@ -645,6 +777,23 @@ export default function LoginScreen() {
                 <Text style={styles.dividerText}>OR</Text>
                 <View style={styles.dividerLine} />
               </View>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.googleButton,
+                  pressed && !googleLoading && !loading ? styles.googleButtonPressed : null,
+                  (googleLoading || loading || !googleRequest) && styles.googleButtonDisabled,
+                ]}
+                onPress={handleGoogleLogin}
+                disabled={googleLoading || loading || !googleRequest}
+                accessibilityRole="button"
+                accessibilityLabel="Continue with Google"
+              >
+                <FontAwesome name="google" size={18} color="#4285F4" />
+                <Text style={styles.googleButtonText}>
+                  {googleLoading ? "Connecting..." : "Continue with Google"}
+                </Text>
+              </Pressable>
 
               <Pressable
                 style={({ pressed }) => [
@@ -963,6 +1112,30 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: "#6C47FF",
     textDecorationLine: "underline",
+  },
+  googleButton: {
+    width: "100%",
+    minHeight: 48,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: "rgba(41,24,47,0.10)",
+    backgroundColor: "rgba(255,255,255,0.96)",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  googleButtonPressed: {
+    transform: [{ scale: 0.985 }],
+    backgroundColor: "rgba(255,255,255,0.88)",
+  },
+  googleButtonDisabled: {
+    opacity: 0.6,
+  },
+  googleButtonText: {
+    color: COLORS.textStrong,
+    fontSize: 15,
+    fontWeight: "700",
   },
   secondaryButton: {
     alignSelf: "center",

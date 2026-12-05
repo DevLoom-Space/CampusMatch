@@ -8,7 +8,7 @@ import {
   Animated,
   Platform,
 } from "react-native";
-import { BlurView } from "expo-blur";
+import { SolidSurface } from "@/components/ui/solid-surface";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MaterialIcons } from "@expo/vector-icons";
@@ -144,9 +144,9 @@ export function DestructiveActionSheet({
           ]}
         >
           {Platform.OS === "ios" ? (
-            <BlurView intensity={60} tint="light" style={styles.blurSheet}>
+            <SolidSurface intensity={60} tint="light" style={styles.blurSheet}>
               {Sheet}
-            </BlurView>
+            </SolidSurface>
           ) : (
             <View style={styles.androidSheet}>{Sheet}</View>
           )}
@@ -159,9 +159,9 @@ export function DestructiveActionSheet({
               accessibilityLabel={cancelOption.label}
             >
               {Platform.OS === "ios" ? (
-                <BlurView intensity={60} tint="light" style={styles.blurCancel}>
+                <SolidSurface intensity={60} tint="light" style={styles.blurCancel}>
                   <Text style={styles.cancelLabel}>{cancelOption.label}</Text>
-                </BlurView>
+                </SolidSurface>
               ) : (
                 <View style={styles.androidCancel}>
                   <Text style={styles.cancelLabel}>{cancelOption.label}</Text>

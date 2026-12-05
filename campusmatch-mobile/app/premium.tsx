@@ -83,7 +83,7 @@ export default function PremiumScreen() {
             style={styles.iconButton}
             onPress={() =>
               goBackOrFallback({
-                signedInFallback: "/(tabs)/profile",
+                signedInFallback: "/Profile",
                 signedOutFallback: "/login",
               })
             }
@@ -241,7 +241,7 @@ export default function PremiumScreen() {
           style={styles.secondaryButton}
           onPress={() =>
             goBackOrFallback({
-              signedInFallback: "/(tabs)/profile",
+              signedInFallback: "/Profile",
               signedOutFallback: "/login",
             })
           }

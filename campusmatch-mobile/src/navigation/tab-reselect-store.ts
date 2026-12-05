@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type MainTabKey = "home" | "discovery" | "chat" | "profile";
+export type MainTabKey = "home" | "discovery" | "chat" | "winkora";
 
 type TabReselectState = {
   tokens: Record<MainTabKey, number>;
@@ -11,7 +11,7 @@ const initialTokens: Record<MainTabKey, number> = {
   home: 0,
   discovery: 0,
   chat: 0,
-  profile: 0,
+  winkora: 0,
 };
 
 export const useTabReselectStore = create<TabReselectState>((set) => ({

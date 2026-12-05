@@ -10,7 +10,10 @@ from rest_framework.views import APIView
 from payments.utils import has_active_premium
 
 from .models import Notification, UserBlock
-from .push_serializers import SaveExpoPushTokenSerializer
+from .push_serializers import (
+    DeleteExpoPushTokenSerializer,
+    SaveExpoPushTokenSerializer,
+)
 from .serializers import (
     BlockedUserSerializer,
     BlockUserSerializer,
@@ -326,14 +329,43 @@ class SaveExpoPushTokenView(APIView):
         serializer = SaveExpoPushTokenSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        token = serializer.validated_data["expo_push_token"]
+        from .models import ExpoPushDevice
 
+        token = serializer.validated_data["expo_push_token"].strip()
+        device, _ = ExpoPushDevice.objects.update_or_create(
+            token=token,
+            defaults={
+                "user": request.user,
+                "device_id": serializer.validated_data.get("device_id", "").strip(),
+                "platform": serializer.validated_data.get("platform", "android").strip().lower(),
+                "is_active": True,
+            },
+        )
         user = request.user
         user.expo_push_token = token
         user.notifications_enabled = True
         user.save(update_fields=["expo_push_token", "notifications_enabled"])
 
-        return Response({"saved": True})
+        return Response({"saved": True, "device_id": str(device.id)})
+
+
+class DeleteExpoPushTokenView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request):
+        from .models import ExpoPushDevice
+
+        serializer = DeleteExpoPushTokenSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        token = serializer.validated_data["expo_push_token"].strip()
+        deleted, _ = ExpoPushDevice.objects.filter(
+            user=request.user,
+            token=token,
+        ).delete()
+        if request.user.expo_push_token == token:
+            request.user.expo_push_token = ""
+            request.user.save(update_fields=["expo_push_token"])
+        return Response({"removed": bool(deleted)})
 
 
 class ToggleIncognitoView(APIView):

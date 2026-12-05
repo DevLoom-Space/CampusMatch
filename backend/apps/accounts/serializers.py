@@ -3,9 +3,8 @@ import string
 import os
 import json
 import logging
+import jwt
 from datetime import timedelta
-from urllib.parse import quote_plus
-from urllib.request import urlopen
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
@@ -288,6 +287,7 @@ class LoginSerializer(TokenObtainPairSerializer):
 
 class GoogleAuthSerializer(serializers.Serializer):
     id_token = serializers.CharField(write_only=True)
+    referral_code = serializers.CharField(required=False, allow_blank=True, write_only=True)
 
     def validate(self, attrs):
         id_token = attrs.get("id_token", "").strip()
@@ -301,18 +301,36 @@ class GoogleAuthSerializer(serializers.Serializer):
             )
 
         try:
-            with urlopen(
-                f"https://oauth2.googleapis.com/tokeninfo?id_token={quote_plus(id_token)}",
+            jwks_client = jwt.PyJWKClient(
+                "https://www.googleapis.com/oauth2/v3/certs",
                 timeout=10,
-            ) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-        except Exception as exc:  # pragma: no cover - network failure path
+                cache_keys=True,
+            )
+            signing_key = jwks_client.get_signing_key_from_jwt(id_token)
+            payload = None
+            for issuer in ("https://accounts.google.com", "accounts.google.com"):
+                for audience in allowed_client_ids:
+                    try:
+                        payload = jwt.decode(
+                            id_token,
+                            signing_key.key,
+                            algorithms=["RS256"],
+                            audience=audience,
+                            issuer=issuer,
+                        )
+                        break
+                    except jwt.InvalidAudienceError:
+                        continue
+                    except jwt.InvalidIssuerError:
+                        continue
+                if payload:
+                    break
+        except Exception as exc:  # pragma: no cover - network/key failure path
             raise serializers.ValidationError(
                 {"detail": ["Could not verify the Google account."]}
             ) from exc
 
-        audience = str(payload.get("aud") or "").strip()
-        if audience not in allowed_client_ids:
+        if not payload:
             raise serializers.ValidationError(
                 {"detail": ["This Google account is not authorized for this app."]}
             )
@@ -329,21 +347,85 @@ class GoogleAuthSerializer(serializers.Serializer):
                 {"detail": ["Google account did not return an email address."]}
             )
 
-        user = User.objects.filter(email__iexact=email).first()
-        created = False
-
-        if not user:
-            user = User.objects.create_user(
-                email=email,
-                password=secrets.token_urlsafe(32),
+        subject = str(payload.get("sub") or "").strip()
+        if not subject:
+            raise serializers.ValidationError(
+                {"detail": ["Google account did not return a subject identifier."]}
             )
-            created = True
 
-        if not user.is_email_verified:
-            user.is_email_verified = True
-            user.save(update_fields=["is_email_verified"])
+        created = False
+        ref_code = (attrs.get("referral_code") or "").strip().upper()
 
-        Profile.objects.get_or_create(user=user)
+        try:
+            with transaction.atomic():
+                user = (
+                    User.objects.select_for_update()
+                    .filter(google_subject=subject)
+                    .first()
+                )
+
+                if not user:
+                    user = (
+                        User.objects.select_for_update()
+                        .filter(email__iexact=email)
+                        .first()
+                    )
+
+                if user:
+                    if user.google_subject and user.google_subject != subject:
+                        raise serializers.ValidationError(
+                            {"detail": ["This Google account is linked to another user."]}
+                        )
+                    if not user.google_subject:
+                        user.google_subject = subject
+                        user.save(update_fields=["google_subject"])
+                else:
+                    try:
+                        user = User.objects.create_user(
+                            email=email,
+                            password=secrets.token_urlsafe(32),
+                        )
+                        created = True
+                    except IntegrityError:
+                        user = (
+                            User.objects.select_for_update()
+                            .filter(email__iexact=email)
+                            .first()
+                        )
+                        if not user:
+                            raise
+                        if user.google_subject and user.google_subject != subject:
+                            raise serializers.ValidationError(
+                                {"detail": ["This Google account is linked to another user."]}
+                            )
+
+                    if user.google_subject != subject:
+                        user.google_subject = subject
+                        user.save(update_fields=["google_subject"])
+
+                if not user.is_email_verified:
+                    user.is_email_verified = True
+                    user.save(update_fields=["is_email_verified"])
+
+                Profile.objects.get_or_create(user=user)
+
+                if created and ref_code:
+                    referrer_code = (
+                        ReferralCode.objects.filter(code=ref_code)
+                        .select_related("user")
+                        .first()
+                    )
+                    if referrer_code and referrer_code.user_id != user.id:
+                        Referral.objects.get_or_create(
+                            referrer=referrer_code.user,
+                            referred_user=user,
+                        )
+        except serializers.ValidationError:
+            raise
+        except IntegrityError as exc:
+            raise serializers.ValidationError(
+                {"detail": ["Could not link the Google account safely."]}
+            ) from exc
 
         refresh = RefreshToken.for_user(user)
         return {

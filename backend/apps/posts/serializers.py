@@ -6,7 +6,7 @@ from profiles.media import get_primary_photo_url
 
 from utils.serializer_helpers import annotated_count, is_related_for_user
 
-from .models import Comment, CommentLike, Post, PostLike, PostPhoto
+from .models import Comment, CommentLike, Post, PostLike, SavedPost, PostPhoto
 
 REACTION_ORDER = [
     PostLike.REACTION_LOVE,
@@ -95,6 +95,7 @@ class PostDetailSerializer(serializers.ModelSerializer):
     media_type = serializers.SerializerMethodField()
     reaction_counts = serializers.SerializerMethodField()
     my_reaction = serializers.SerializerMethodField()
+    is_saved = serializers.SerializerMethodField()
 
     class Meta:
         model = Post
@@ -115,6 +116,7 @@ class PostDetailSerializer(serializers.ModelSerializer):
             "is_liked",
             "reaction_counts",
             "my_reaction",
+            "is_saved",
             "comments",
             "created_at",
         ]
@@ -173,6 +175,19 @@ class PostDetailSerializer(serializers.ModelSerializer):
             for reaction in REACTION_ORDER
             if counts[reaction] > 0
         ]
+
+    def get_is_saved(self, obj):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated:
+            return False
+        saved_ids = self.context.setdefault(
+            "_saved_post_ids",
+            set(
+                SavedPost.objects.filter(user=user).values_list("post_id", flat=True)
+            ),
+        )
+        return obj.id in saved_ids
 
     def get_my_reaction(self, obj):
         request = self.context.get("request")

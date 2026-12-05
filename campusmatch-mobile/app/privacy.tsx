@@ -46,7 +46,7 @@ export default function PrivacyScreen() {
             style={styles.backButton}
             onPress={() =>
               goBackOrFallback({
-                signedInFallback: "/(tabs)/profile",
+                signedInFallback: "/Profile",
                 signedOutFallback: "/login",
               })
             }

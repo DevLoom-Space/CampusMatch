@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -14,7 +14,6 @@ import {
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { LinearGradient } from "expo-linear-gradient";
 import { VideoView, useVideoPlayer } from "expo-video";
 
 import { AppAvatar } from "@/components/ui/app-avatar";
@@ -31,6 +30,7 @@ type HomeFeedPostProps = {
   post: HomeFeedPostItem;
   mediaWidth: number;
   mediaAspectRatio?: number;
+  activeVideo?: boolean;
   activeMediaIndex?: number;
   heartFlashVisible?: boolean;
   commentDislikesById?: Record<string, boolean>;
@@ -39,6 +39,7 @@ type HomeFeedPostProps = {
   onLikePost: (postId: string) => void;
   onOpenComments?: (postId: string, replyTarget?: Comment | null) => void;
   onSharePost: (post: HomeFeedPostItem) => void;
+  onSavePost?: (postId: string) => void;
   onOpenProfile: (userId: string, source: string) => void;
   onOpenPostOptions?: (post: HomeFeedPostItem) => void;
   onPostImageTap: (post: HomeFeedPostItem) => void;
@@ -174,18 +175,79 @@ function formatRelativeTime(isoDate: string) {
   return new Date(isoDate).toLocaleDateString();
 }
 
-function FeedVideoPreview({
+function ActiveFeedVideo({
   uri,
   style,
+  onMediaPress,
 }: {
   uri: string;
   style: StyleProp<ViewStyle>;
+  onMediaPress?: () => void;
 }) {
+  const [muted, setMuted] = useState(true);
   const player = useVideoPlayer(uri, (videoPlayer) => {
-    videoPlayer.loop = false;
+    videoPlayer.loop = true;
+    videoPlayer.muted = true;
+    videoPlayer.play();
   });
 
-  return <VideoView player={player} style={style} contentFit="cover" nativeControls />;
+  useEffect(() => {
+    player.muted = true;
+    player.play();
+  }, [player]);
+
+  return (
+    <View style={style}>
+      <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="cover" />
+      <Pressable
+        accessibilityLabel="Open video"
+        onPress={(event) => {
+          event.stopPropagation();
+          onMediaPress?.();
+        }}
+        style={StyleSheet.absoluteFill}
+      />
+      <Pressable
+        accessibilityLabel={muted ? "Turn video sound on" : "Mute video"}
+        hitSlop={8}
+        onPress={(event) => {
+          event.stopPropagation();
+          const nextMuted = !muted;
+          setMuted(nextMuted);
+          player.muted = nextMuted;
+        }}
+        style={styles.feedSoundButton}
+      >
+        <MaterialIcons
+          name={muted ? "volume-off" : "volume-up"}
+          size={16}
+          color="#FFFFFF"
+        />
+      </Pressable>
+    </View>
+  );
+}
+
+function FeedVideoPreview({
+  uri,
+  style,
+  active,
+  onMediaPress,
+}: {
+  uri: string;
+  style: StyleProp<ViewStyle>;
+  active: boolean;
+  onMediaPress?: () => void;
+}) {
+  if (!active) {
+    return (
+      <View style={[style, styles.inactiveVideoPreview]}>
+        <MaterialIcons name="videocam" size={30} color="#FFFFFF" />
+      </View>
+    );
+  }
+
+  return <ActiveFeedVideo uri={uri} style={style} onMediaPress={onMediaPress} />;
 }
 
 const FeedPostMotion = React.memo(function FeedPostMotion({
@@ -327,6 +389,7 @@ export const HomeFeedPost = React.memo(function HomeFeedPost({
   post,
   mediaWidth,
   mediaAspectRatio,
+  activeVideo = false,
   activeMediaIndex = 0,
   heartFlashVisible = false,
   commentDislikesById = {},
@@ -335,6 +398,7 @@ export const HomeFeedPost = React.memo(function HomeFeedPost({
   onLikePost,
   onOpenComments,
   onSharePost,
+  onSavePost,
   onOpenProfile,
   onOpenPostOptions,
   onPostImageTap,
@@ -411,21 +475,12 @@ export const HomeFeedPost = React.memo(function HomeFeedPost({
             {post.video_url ? (
               <Pressable onPress={() => onPostImageTap(post)}>
                 <View>
-                  <FeedVideoPreview uri={post.video_url} style={postMediaStyle} />
-                  <LinearGradient
-                    colors={["rgba(0,0,0,0)", "rgba(31,22,44,0.28)"]}
-                    start={{ x: 0.5, y: 0 }}
-                    end={{ x: 0.5, y: 1 }}
-                    style={styles.videoPreviewShade}
-                    pointerEvents="none"
+                  <FeedVideoPreview
+                    uri={post.video_url}
+                    style={postMediaStyle}
+                    active={activeVideo}
+                    onMediaPress={() => onPostImageTap(post)}
                   />
-                  <View style={styles.videoPreviewCenterBadge} pointerEvents="none">
-                    <MaterialIcons name="play-arrow" size={20} color="#FFFFFF" />
-                  </View>
-                  <View style={styles.videoIndicator}>
-                    <MaterialIcons name="videocam" size={16} color="#FFFFFF" />
-                    <Text style={styles.videoIndicatorText}>Tap to preview</Text>
-                  </View>
                 </View>
               </Pressable>
             ) : hasPhotoCarousel ? (
@@ -527,6 +582,8 @@ export const HomeFeedPost = React.memo(function HomeFeedPost({
             ) : null}
           </Pressable>
 
+          <View style={styles.postActionsSpacer} />
+
           <Pressable
             style={({ pressed }) => [
               styles.actionButton,
@@ -537,6 +594,24 @@ export const HomeFeedPost = React.memo(function HomeFeedPost({
             hitSlop={6}
           >
             <Ionicons name="paper-plane-outline" size={18} color={COLORS.text} />
+          </Pressable>
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.actionButton,
+              styles.actionButtonSave,
+              pressed && styles.actionButtonPressed,
+            ]}
+            onPress={() => onSavePost?.(postId)}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel={post.is_saved ? "Unsave post" : "Save post"}
+          >
+            <Ionicons
+              name={post.is_saved ? "bookmark" : "bookmark-outline"}
+              size={20}
+              color={post.is_saved ? "#5F4FEC" : COLORS.text}
+            />
           </Pressable>
         </View>
 
@@ -618,6 +693,22 @@ const styles = StyleSheet.create({
     borderBottomColor: "rgba(0,0,0,0.06)",
     backgroundColor: "transparent",
   },
+  inactiveVideoPreview: {
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#171321",
+  },
+  feedSoundButton: {
+    position: "absolute",
+    right: 10,
+    bottom: 10,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#241536",
+  },
   postHeaderRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -692,41 +783,6 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     overflow: "hidden",
   },
-  videoPreviewShade: {
-    ...StyleSheet.absoluteFillObject,
-  },
-  videoPreviewCenterBadge: {
-    position: "absolute",
-    top: "50%",
-    left: "50%",
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    marginLeft: -27,
-    marginTop: -27,
-    backgroundColor: "rgba(28,20,39,0.36)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.34)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  videoIndicator: {
-    position: "absolute",
-    right: 10,
-    top: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: "rgba(35, 24, 32, 0.8)",
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-  },
-  videoIndicatorText: {
-    color: "#FFFFFF",
-    fontSize: 11,
-    fontWeight: "700",
-  },
   mediaPagerCounter: {
     position: "absolute",
     top: 10,
@@ -785,6 +841,12 @@ const styles = StyleSheet.create({
     backgroundColor: "transparent",
   },
   actionButtonShare: {
+    gap: 0,
+  },
+  postActionsSpacer: {
+    flex: 1,
+  },
+  actionButtonSave: {
     gap: 0,
   },
   actionButtonLikeActive: {

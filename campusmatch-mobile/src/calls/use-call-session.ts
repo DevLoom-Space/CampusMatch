@@ -246,6 +246,9 @@ export function useCallSession({
   const signalingReconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const replaySignalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const disconnectedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const localIceCandidatesRef = useRef<SignalPayload[]>([]);
+  const answeringRef = useRef(false);
   const connectSocketRef = useRef<(attempt?: number) => void>(() => {});
   const socketManuallyClosedRef = useRef(false);
   const incomingRingtoneActiveRef = useRef(false);
@@ -432,6 +435,13 @@ export function useCallSession({
     }
   }, []);
 
+  const clearDisconnectedTimer = useCallback(() => {
+    if (disconnectedTimerRef.current) {
+      clearTimeout(disconnectedTimerRef.current);
+      disconnectedTimerRef.current = null;
+    }
+  }, []);
+
   const stopDurationTimer = useCallback(() => {
     if (durationTimerRef.current) {
       clearInterval(durationTimerRef.current);
@@ -522,6 +532,19 @@ export function useCallSession({
     },
     [callId, callType, logCall, matchId]
   );
+
+  const flushLocalIceCandidates = useCallback(async () => {
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    const queued = localIceCandidatesRef.current.splice(0);
+    for (const candidate of queued) {
+      try {
+        await emitSignal("ice", candidate);
+      } catch {
+        localIceCandidatesRef.current.unshift(candidate);
+        break;
+      }
+    }
+  }, [emitSignal]);
 
   const cleanupPeerConnection = useCallback(() => {
     const peer = peerRef.current;
@@ -624,9 +647,11 @@ export function useCallSession({
       clearReplaySignalTimer();
       stopOutgoingTimeout();
       stopDurationTimer();
+      clearDisconnectedTimer();
       stopAudioState();
       cleanupPeerConnection();
       cleanupMedia();
+      localIceCandidatesRef.current = [];
 
       if (nextPhase === "ended" || nextPhase === "rejected") {
         setTimeout(() => {
@@ -652,6 +677,7 @@ export function useCallSession({
       stopAudioState,
       stopDurationTimer,
       stopOutgoingTimeout,
+      clearDisconnectedTimer,
     ]
   );
 
@@ -678,6 +704,7 @@ export function useCallSession({
   }, [callType, muted, speakerOn, stopCallTones, syncSpeakerState]);
 
   const markConnected = useCallback(() => {
+    clearDisconnectedTimer();
     setCallPhase("connected");
     setSignalingStatus("connected");
     setSignalingReconnectAttempt(0);
@@ -688,7 +715,7 @@ export function useCallSession({
       void emitSignal("connected");
     }
     logCall("remote-stream-attached");
-  }, [emitSignal, logCall, setCallPhase, startConnectedAudio, startDurationTimer]);
+  }, [clearDisconnectedTimer, emitSignal, logCall, setCallPhase, startConnectedAudio, startDurationTimer]);
 
   const ensureLocalStream = useCallback(async () => {
     if (!mediaDevices) {
@@ -835,7 +862,11 @@ export function useCallSession({
       peer.onicecandidate = (event: { candidate: RTCIceCandidate | null }) => {
         if (!event.candidate) return;
         logCall("ice-candidate-sent");
-        void emitSignal("ice", event.candidate.toJSON() as SignalPayload);
+        const candidate = event.candidate.toJSON() as SignalPayload;
+        void emitSignal("ice", candidate).catch(() => {
+          localIceCandidatesRef.current.push(candidate);
+          logCall("ice-candidate-queued-for-retry");
+        });
       };
 
       peer.ontrack = (event: { streams: MediaStream[] }) => {
@@ -860,7 +891,19 @@ export function useCallSession({
           return;
         }
 
-        if (connectionState === "disconnected" || connectionState === "closed") {
+        if (connectionState === "disconnected") {
+          setSignalingStatus("reconnecting");
+          clearDisconnectedTimer();
+          disconnectedTimerRef.current = setTimeout(() => {
+            disconnectedTimerRef.current = null;
+            if (peer.connectionState === "disconnected") {
+              teardown("failed", "Connection was lost");
+            }
+          }, 10000);
+          return;
+        }
+
+        if (connectionState === "closed") {
           teardown("ended");
         }
       };
@@ -884,7 +927,7 @@ export function useCallSession({
         peerConnectionPromiseRef.current = null;
       }
     }
-  }, [emitSignal, ensureLocalStream, logCall, markConnected, teardown]);
+  }, [clearDisconnectedTimer, emitSignal, ensureLocalStream, logCall, markConnected, setSignalingStatus, teardown]);
 
   const handleRemoteOffer = useCallback(async (payload: SignalPayload) => {
     if (!RTCSessionDescriptionCtor) {
@@ -988,6 +1031,8 @@ export function useCallSession({
   }, [emitSignal, ensurePeerConnection, logCall, setCallPhase]);
 
   const answerIncomingCall = useCallback(async () => {
+    if (answeringRef.current || phaseRef.current !== "ringing") return;
+    answeringRef.current = true;
     try {
       stopCallTones();
       setCallPhase("preparing");
@@ -996,6 +1041,8 @@ export function useCallSession({
       logCall("incoming-call-accepted");
     } catch (error: any) {
       teardown("failed", error?.message || "Could not answer call.");
+    } finally {
+      answeringRef.current = false;
     }
   }, [emitSignal, ensureLocalStream, logCall, setCallPhase, stopCallTones, teardown]);
 
@@ -1299,6 +1346,7 @@ export function useCallSession({
         setSignalingStatus("connected");
         setSignalingReconnectAttempt(0);
         logCall("socket-open", { reconnected: attempt > 0 });
+        void flushLocalIceCandidates();
 
         if (attempt > 0 && !endedRef.current && !isTerminalCallPhase(phaseRef.current)) {
           clearReplaySignalTimer();
@@ -1378,6 +1426,7 @@ export function useCallSession({
     clearReconnectTimer,
     clearReplaySignalTimer,
     handleSignalMessage,
+    flushLocalIceCandidates,
     logCall,
     matchId,
     replayLocalSessionState,

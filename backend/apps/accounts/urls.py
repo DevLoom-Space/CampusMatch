@@ -6,6 +6,7 @@ from .views import VerifySchoolEmailView
 from .views import ConfirmSchoolEmailCodeView
 from .views import ConfirmPasswordResetView
 from .views import SaveExpoPushTokenView
+from .views import DeleteExpoPushTokenView
 from .views import MeView
 from .views import ToggleIncognitoView
 from .views import ListNotificationsView
@@ -66,6 +67,7 @@ urlpatterns = [
         name="confirm_verify_email",
     ),
     path("push-token/", SaveExpoPushTokenView.as_view(), name="save_push_token"),
+    path("push-token/remove/", DeleteExpoPushTokenView.as_view(), name="remove_push_token"),
     path("me/", MeView.as_view(), name="me"),
     path("incognito/toggle/", ToggleIncognitoView.as_view(), name="toggle_incognito"),
     path("notifications/", ListNotificationsView.as_view(), name="list_notifications"),

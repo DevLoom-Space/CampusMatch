@@ -49,9 +49,6 @@ const APP_LOGO_SOURCE = require("@/assets/branding/logo.png");
 const GOOGLE_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || "";
 const GOOGLE_ANDROID_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || "";
 const GOOGLE_IOS_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID || "";
-const FALLBACK_WEB_CLIENT_ID = "missing-web-client-id";
-const FALLBACK_ANDROID_CLIENT_ID = "missing-android-client-id";
-const FALLBACK_IOS_CLIENT_ID = "missing-ios-client-id";
 
 type FloatingLabelInputProps = {
   label: string;
@@ -200,9 +197,9 @@ export default function SignupScreen() {
 
   const [googleRequest, googleResponse, promptGoogleAuth] = useAuthRequest({
     scopes: ["profile", "email"],
-    webClientId: GOOGLE_WEB_CLIENT_ID || FALLBACK_WEB_CLIENT_ID,
-    androidClientId: GOOGLE_ANDROID_CLIENT_ID || FALLBACK_ANDROID_CLIENT_ID,
-    iosClientId: GOOGLE_IOS_CLIENT_ID || FALLBACK_IOS_CLIENT_ID,
+    webClientId: GOOGLE_WEB_CLIENT_ID || undefined,
+    androidClientId: GOOGLE_ANDROID_CLIENT_ID || undefined,
+    iosClientId: GOOGLE_IOS_CLIENT_ID || undefined,
   });
 
   const completeAuthenticatedSession = useCallback(
@@ -214,6 +211,10 @@ export default function SignupScreen() {
           pathname: "/verify-email" as any,
           params: { prefillEmail: me.email || "", codeSent: "0" },
         });
+        return;
+      }
+      if (!me.is_verified || !me.campus) {
+        router.replace("/verify-campus" as any);
         return;
       }
       const profile = await getProfile();
@@ -259,7 +260,10 @@ export default function SignupScreen() {
       }
 
       try {
-        const data = await googleAuth({ id_token: idToken });
+        const data = await googleAuth({
+          id_token: idToken,
+          referral_code: referralCode.trim() || undefined,
+        });
         await completeAuthenticatedSession(data.access, data.refresh);
       } catch (error: any) {
         const backend = error?.response?.data;
@@ -279,7 +283,7 @@ export default function SignupScreen() {
     };
 
     void runGoogleExchange();
-  }, [googleResponse, completeAuthenticatedSession]);
+  }, [googleResponse, completeAuthenticatedSession, referralCode]);
 
   const animateSignupButton = useCallback(
     (pressed: boolean) => {

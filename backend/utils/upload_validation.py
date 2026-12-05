@@ -55,6 +55,35 @@ PROFILE_IMAGE_POLICY = UploadPolicy(
     verify_image=True,
 )
 
+POST_IMAGE_POLICY = UploadPolicy(
+    label="post image",
+    max_size_bytes=_bytes_from_mb("POST_IMAGE_UPLOAD_MAX_MB", 10),
+    allowed_extensions=frozenset({".jpg", ".jpeg", ".png", ".webp", ".gif"}),
+    allowed_mime_types=frozenset(
+        {
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+            "image/gif",
+        }
+    ),
+    verify_image=True,
+)
+
+POST_VIDEO_POLICY = UploadPolicy(
+    label="post video",
+    max_size_bytes=_bytes_from_mb("POST_VIDEO_UPLOAD_MAX_MB", 100),
+    allowed_extensions=frozenset({".mp4", ".mov", ".webm"}),
+    allowed_mime_types=frozenset(
+        {
+            "video/mp4",
+            "video/quicktime",
+            "video/webm",
+            "application/octet-stream",
+        }
+    ),
+)
+
 CHAT_IMAGE_POLICY = UploadPolicy(
     label="chat image",
     max_size_bytes=_bytes_from_mb("CHAT_UPLOAD_MAX_MB", 25),
@@ -212,6 +241,24 @@ def _assert_upload_policy(uploaded_file, policy: UploadPolicy) -> None:
 def validate_profile_image_upload(uploaded_file) -> None:
     _assert_upload_policy(uploaded_file, PROFILE_IMAGE_POLICY)
 
+def validate_post_upload(uploaded_file) -> None:
+    filename = getattr(uploaded_file, "name", "") or ""
+    declared_mime = _normalized_mime_type(getattr(uploaded_file, "content_type", None))
+    guessed_mime, _ = mimetypes.guess_type(filename)
+    guessed_mime = _normalized_mime_type(guessed_mime)
+
+    if declared_mime.startswith("image/") or guessed_mime.startswith("image/"):
+        _assert_upload_policy(uploaded_file, POST_IMAGE_POLICY)
+        return
+
+    if declared_mime.startswith("video/") or guessed_mime.startswith("video/"):
+        _assert_upload_policy(uploaded_file, POST_VIDEO_POLICY)
+        return
+
+    raise _policy_error(
+        "post media",
+        "only photos and videos are supported for posts.",
+    )
 
 def validate_chat_upload(uploaded_file) -> None:
     filename = getattr(uploaded_file, "name", "") or ""

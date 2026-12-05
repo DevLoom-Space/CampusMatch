@@ -599,47 +599,22 @@ class StoryViewSet(viewsets.ModelViewSet):
         )
 
     def _send_story_liked_notification(self, story, actor):
-        """Create in-app + push notification for a story like."""
+        """Create one deduplicated in-app and push notification."""
         try:
-            from accounts.models import Notification
-            from accounts.services.expo_push import send_expo_push
-            from profiles.models import Profile
+            from services.notification_service import send_notification
 
-            # Deduplicate: one notification per (actor, story) per day
-            already_notified = Notification.objects.filter(
+            send_notification(
                 recipient=story.author,
                 actor=actor,
                 notification_type="story_liked",
-                created_at__gte=timezone.now() - timedelta(hours=24),
-            ).exists()
-
-            if not already_notified:
-                Notification.objects.create(
-                    recipient=story.author,
-                    actor=actor,
-                    notification_type="story_liked",
-                    metadata={
-                        "story_id": str(story.id),
-                        "status_owner_id": str(story.author_id),
-                        "liker_user_id": str(actor.id),
-                    },
-                )
-
-            # Push notification
-            if story.author.notifications_enabled and story.author.expo_push_token:
-                actor_profile = Profile.objects.filter(user=actor).first()
-                actor_name = actor_profile.full_name if actor_profile else "Someone"
-                send_expo_push(
-                    token=story.author.expo_push_token,
-                    title="New Status Like",
-                    body=f"{actor_name} liked your status",
-                    data={
-                        "type": "status_like",
-                        "status_id": str(story.id),
-                        "status_owner_id": str(story.author_id),
-                        "liker_user_id": str(actor.id),
-                    },
-                )
+                context={
+                    "story_id": str(story.id),
+                    "status_owner_id": str(story.author_id),
+                    "liker_user_id": str(actor.id),
+                },
+                delivery_channels=["in_app", "push"],
+                delivery_key=f"story_liked:{story.id}:{actor.id}",
+            )
         except Exception:
             logger.exception(
                 "Failed to create story-like notification story=%s actor=%s",

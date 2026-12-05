@@ -314,7 +314,7 @@ function UserPostsListBase({
 
   const openProfile = useCallback((userId: string, source: string) => {
     if (authUserId && String(authUserId) === String(userId)) {
-      router.push("/(tabs)/profile" as any);
+      router.push("/Profile" as any);
       return;
     }
     void preloadProfileTimelinePosts(userId, 1, 8, "posts");

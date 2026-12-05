@@ -91,6 +91,23 @@ class PostLike(models.Model):
         return f"PostLike({self.user_id} → {self.post_id})"
 
 
+class SavedPost(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="saved_posts"
+    )
+    post = models.ForeignKey(Post, on_delete=models.CASCADE, related_name="saves")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["user", "post"], name="unique_saved_post")
+        ]
+        indexes = [
+            models.Index(fields=["user", "-created_at"], name="savedpost_user_created_idx")
+        ]
+
+
 class PostFeedPreference(models.Model):
     """User-level feed feedback for post authors."""
 

@@ -9,7 +9,7 @@ import {
   View,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { BlurView } from "expo-blur";
+import { SolidSurface } from "@/components/ui/solid-surface";
 import { LinearGradient } from "expo-linear-gradient";
 import { GlassCard } from "@/components/ui/glass-card";
 import { AppPalette } from "@/constants/palette";
@@ -85,9 +85,9 @@ export function UpsellGlassModal({
       <View style={styles.root} pointerEvents="box-none">
         <Pressable style={styles.backdropPressable} onPress={onRequestClose}>
           {Platform.OS === "ios" ? (
-            <BlurView intensity={30} tint="light" style={styles.backdropBlur}>
+            <SolidSurface intensity={30} tint="light" style={styles.backdropBlur}>
               <View style={styles.backdropTint} />
-            </BlurView>
+            </SolidSurface>
           ) : (
             <View style={styles.backdropBlur}>
               <View style={styles.backdropAndroidBase} />

@@ -85,6 +85,13 @@ class User(AbstractBaseUser, PermissionsMixin):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
     email = models.EmailField(unique=True, null=True, blank=True)
+    google_subject = models.CharField(
+        max_length=255,
+        unique=True,
+        null=True,
+        blank=True,
+        editable=False,
+    )
     phone = models.CharField(max_length=20, unique=True, null=True, blank=True)
     username = models.CharField(max_length=24, unique=True)
 
@@ -172,6 +179,31 @@ class User(AbstractBaseUser, PermissionsMixin):
         if self.campus_email:
             self.campus_email = self.campus_email.strip().lower() or None
         super().save(*args, **kwargs)
+
+
+class ExpoPushDevice(models.Model):
+    """An Expo push token registered by one authenticated app installation."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="expo_push_devices",
+    )
+    token = models.CharField(max_length=255, unique=True)
+    device_id = models.CharField(max_length=128, blank=True, default="")
+    platform = models.CharField(max_length=16, blank=True, default="android")
+    is_active = models.BooleanField(default=True)
+    last_seen_at = models.DateTimeField(auto_now=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["user", "is_active"], name="expo_device_user_active_idx"),
+        ]
+
+    def __str__(self):
+        return f"ExpoPushDevice({self.user_id}, {self.platform})"
 
 
 class EmailVerificationCode(models.Model):

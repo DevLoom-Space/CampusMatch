@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { BlurView } from "expo-blur";
+import { SolidSurface } from "@/components/ui/solid-surface";
 import { LinearGradient } from "expo-linear-gradient";
 import { MaterialIcons } from "@expo/vector-icons";
 
@@ -254,7 +254,7 @@ export default function ChatCallScreen() {
         <SafeAreaView style={styles.safeArea}>
           <View style={styles.topBar} pointerEvents="box-none">
             <View style={styles.topBarRow}>
-              <BlurView intensity={38} tint="light" style={styles.statusChip}>
+              <SolidSurface intensity={38} tint="light" style={styles.statusChip}>
                 <MaterialIcons
                   name={callType === "video" ? "videocam" : "call"}
                   size={16}
@@ -263,9 +263,9 @@ export default function ChatCallScreen() {
                 <Text style={styles.statusChipText}>
                   {callType === "video" ? "Video call" : "Voice call"}
                 </Text>
-              </BlurView>
+              </SolidSurface>
 
-              <BlurView
+              <SolidSurface
                 intensity={38}
                 tint="light"
                 style={[styles.statusChip, styles.statusChipSecondary]}
@@ -283,12 +283,12 @@ export default function ChatCallScreen() {
                 <Text style={[styles.statusChipText, styles.statusChipTextSecondary]}>
                   {signalChipLabel}
                 </Text>
-              </BlurView>
+              </SolidSurface>
             </View>
           </View>
 
           {showLocalPreview && NativeRTCView ? (
-            <BlurView
+            <SolidSurface
               intensity={28}
               tint="light"
               style={styles.localPreviewFrame}
@@ -300,14 +300,14 @@ export default function ChatCallScreen() {
                 objectFit="cover"
                 mirror={session.usingFrontCamera}
               />
-            </BlurView>
+            </SolidSurface>
           ) : null}
 
           <View style={styles.content} pointerEvents="box-none">
             <View style={styles.heroSection} pointerEvents="box-none">
               {!showVideoCanvas ? (
                 <Animated.View style={{ transform: [{ scale: avatarPulse }] }} pointerEvents="none">
-                  <BlurView intensity={50} tint="light" style={styles.avatarShell} pointerEvents="none">
+                  <SolidSurface intensity={50} tint="light" style={styles.avatarShell} pointerEvents="none">
                     {session.remotePhoto ? (
                       <Image source={{ uri: session.remotePhoto }} style={styles.avatar} />
                     ) : (
@@ -315,7 +315,7 @@ export default function ChatCallScreen() {
                         <Text style={styles.avatarInitial}>{avatarInitial}</Text>
                       </View>
                     )}
-                  </BlurView>
+                  </SolidSurface>
                 </Animated.View>
               ) : null}
 
@@ -392,7 +392,7 @@ export default function ChatCallScreen() {
                     },
                   ]}
                 >
-                  <BlurView
+                  <SolidSurface
                     intensity={34}
                     tint="light"
                     style={styles.statusCardSlim}
@@ -487,7 +487,7 @@ export default function ChatCallScreen() {
                         <Text style={styles.endedActionText}>Call again</Text>
                       </Pressable>
                     ) : null}
-                  </BlurView>
+                  </SolidSurface>
                 </Animated.View>
               ) : null}
             </View>
@@ -513,7 +513,7 @@ export default function ChatCallScreen() {
               </View>
             ) : !isFailureState ? (
               <View style={styles.controlsDockWrap} pointerEvents="box-none">
-                <BlurView intensity={38} tint="light" style={styles.controlsDock}>
+                <SolidSurface intensity={38} tint="light" style={styles.controlsDock}>
                   <View style={styles.controlsRow}>
                     <ControlButton
                       icon={session.muted ? "mic-off" : "mic-none"}
@@ -555,7 +555,7 @@ export default function ChatCallScreen() {
                       }}
                     />
                   </View>
-                </BlurView>
+                </SolidSurface>
               </View>
             ) : (
               <View style={styles.controlsDockWrap} />

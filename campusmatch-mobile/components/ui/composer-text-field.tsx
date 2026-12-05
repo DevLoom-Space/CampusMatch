@@ -93,6 +93,8 @@ export const ComposerTextField = React.forwardRef<TextInput, ComposerTextFieldPr
               : true
           }
           importantForAutofill={importantForAutofill ?? "no"}
+          textBreakStrategy={Platform.OS === "android" ? "simple" : undefined}
+          underlineColorAndroid="transparent"
           disableFullscreenUI={
             typeof inputProps.disableFullscreenUI === "boolean"
               ? inputProps.disableFullscreenUI
@@ -160,6 +162,7 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 24,
     color: AppPalette.text.primary,
+    opacity: 1,
     fontSize: 14,
     paddingVertical: Platform.OS === "android" ? 8 : 10,
     includeFontPadding: false,
@@ -170,4 +173,3 @@ const styles = StyleSheet.create({
     paddingVertical: 0,
   },
 });
-

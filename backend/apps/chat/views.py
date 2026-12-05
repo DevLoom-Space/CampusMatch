@@ -40,6 +40,7 @@ from .serializers import (
 )
 from accounts.services.expo_push import send_expo_push
 from services import create_message_notification
+from services.notification_service import send_notification
 from .presence import is_user_online
 
 logger = logging.getLogger(__name__)
@@ -274,6 +275,13 @@ def _send_chat_message(
     )
 
     return message
+
+
+# Android notification channel id for incoming calls. Versioned: Android will
+# not apply changed importance/sound/vibration to an existing channel, so the
+# mobile app registers a new id when those defaults change. Keep this in sync
+# with campusmatch-mobile/src/notifications/use-push-notification-bootstrap.ts.
+CALL_NOTIFICATION_CHANNEL_ID = "calls_v2"
 
 
 class ChatUploadView(APIView):
@@ -547,40 +555,17 @@ def _create_message_request_record(
         story=story,
     )
 
-    preview = _get_notification_preview(
-        request_obj.content,
-        {
-            "image": "Sent you a photo request",
-            "video": "Sent you a video request",
-            "audio": "Sent you a voice note request",
-            "file": "Sent you a file request",
-        }.get(request_obj.message_type, "Sent you a message request"),
-    )
-
-    _create_notification(
+    send_notification(
         recipient=recipient,
         actor=sender,
         notification_type="message_request",
-        metadata={
+        context={
             "request_id": str(request_obj.id),
-            "preview": preview,
             **({"story_id": str(story.id)} if story is not None else {}),
         },
+        delivery_channels=["in_app", "push"],
+        delivery_key=f"message_request:{request_obj.id}",
     )
-
-    if getattr(recipient, "notifications_enabled", False) and getattr(
-        recipient, "expo_push_token", None
-    ):
-        send_expo_push(
-            token=recipient.expo_push_token,
-            title="New message request",
-            body=preview,
-            data={
-                "type": "message_request",
-                "request_id": str(request_obj.id),
-                **({"story_id": str(story.id)} if story is not None else {}),
-            },
-        )
 
     return request_obj
 
@@ -1109,40 +1094,18 @@ class MessageReactionView(APIView):
         )
 
         if created and not removed and str(message.sender_id) != str(request.user.id):
-            preview = _get_notification_preview(
-                message.content,
-                "Reacted to your message",
-            )
-            _create_notification(
+            send_notification(
                 recipient=message.sender,
                 actor=request.user,
                 notification_type="message_reaction",
-                metadata={
+                context={
                     "match_id": str(message.match.id),
                     "message_id": str(message.id),
                     "emoji": emoji,
-                    "preview": preview,
                 },
+                delivery_channels=["in_app", "push"],
+                delivery_key=f"message_reaction:{message.id}:{request.user.id}:{emoji}",
             )
-            if getattr(message.sender, "notifications_enabled", False) and getattr(
-                message.sender, "expo_push_token", None
-            ):
-                actor_name = (
-                    getattr(getattr(request.user, "profile", None), "full_name", None)
-                    or request.user.username
-                    or "Someone"
-                )
-                send_expo_push(
-                    token=message.sender.expo_push_token,
-                    title="New reaction",
-                    body=f"{actor_name} reacted to your message",
-                    data={
-                        "type": "message_reaction",
-                        "match_id": str(message.match.id),
-                        "message_id": str(message.id),
-                        "emoji": emoji,
-                    },
-                )
 
         if removed:
             return Response(
@@ -1318,7 +1281,11 @@ class CallSignalView(APIView):
                         f"{getattr(caller_profile, 'full_name', None) or 'CampusMatch user'} is calling"
                     ),
                     category_id="incoming-call",
-                    channel_id="calls",
+                    # Must match the versioned channel registered by the app in
+                    # use-push-notification-bootstrap.ts. Android channel
+                    # settings are immutable once created, so new defaults ship
+                    # under a new id; both sides have to move together.
+                    channel_id=CALL_NOTIFICATION_CHANNEL_ID,
                     data={
                         "type": "call",
                         "match_id": str(match.id),
@@ -1638,11 +1605,12 @@ class MessageRequestApproveView(APIView):
             responded_at=timezone.now(),
         )
 
-        _create_notification(
+        send_notification(
             recipient=message_request.sender,
             actor=message_request.recipient,
             notification_type="new_match",
-            metadata={"match_id": str(match.id)},
+            context={"match_id": str(match.id)},
+            delivery_key=f"match:{match.id}:{message_request.recipient.id}",
         )
 
         _broadcast_chat_event(
@@ -1655,16 +1623,6 @@ class MessageRequestApproveView(APIView):
                 ).data,
             },
         )
-
-        if getattr(message_request.sender, "notifications_enabled", False) and getattr(
-            message_request.sender, "expo_push_token", None
-        ):
-            send_expo_push(
-                token=message_request.sender.expo_push_token,
-                title="Message request approved",
-                body="Your message request was approved.",
-                data={"type": "message_request_approved", "match_id": str(match.id)},
-            )
 
         return Response({"approved": True, "match_id": str(match.id)}, status=200)
 

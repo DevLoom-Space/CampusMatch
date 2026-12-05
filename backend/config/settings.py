@@ -60,6 +60,7 @@ EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", _EMAIL_DEFAULT_USER)
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
 EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "20"))
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "noreply@campusmatch.com")
+CAMPUSMATCH_APP_URL = os.getenv("CAMPUSMATCH_APP_URL", "campusmatch://")
 
 GOOGLE_OAUTH_CLIENT_IDS = [
     client_id.strip()
@@ -296,6 +297,9 @@ REST_FRAMEWORK = {
     },
 }
 
+
+
+
 SIMPLE_JWT = {
     # Keep access short-lived and automatically refresh it on the client.
     "ACCESS_TOKEN_LIFETIME": timedelta(
@@ -337,6 +341,11 @@ LOGGING = {
         }
     },
     "loggers": {
+        "django.channels.server": {
+            "handlers": ["console"],
+            "level": "INFO",
+            "propagate": False,
+        },
         "django.core.mail": {
             "handlers": ["console"],
             "level": "DEBUG" if DEBUG else "INFO",

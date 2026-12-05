@@ -848,3 +848,94 @@ class SeedSocialDemoCommandTests(APITestCase):
                 "story_liked",
             }.issubset(notification_types)
         )
+
+
+class GoogleAuthenticationTests(APITestCase):
+    @override_settings(GOOGLE_OAUTH_CLIENT_IDS=["google-client.apps.googleusercontent.com"])
+    @patch("accounts.serializers.jwt.decode")
+    @patch("accounts.serializers.jwt.PyJWKClient")
+    def test_google_existing_user_links_subject_and_returns_jwt(
+        self,
+        jwks_client_class,
+        decode,
+    ):
+        user = get_user_model().objects.create_user(
+            email="google.viewer@example.com",
+            password="password123",
+        )
+        Profile.objects.create(user=user, full_name="Google Viewer")
+        jwks_client_class.return_value.get_signing_key_from_jwt.return_value.key = object()
+        decode.return_value = {
+            "sub": "google-subject-existing",
+            "email": "google.viewer@example.com",
+            "email_verified": True,
+            "aud": "google-client.apps.googleusercontent.com",
+        }
+
+        response = self.client.post(
+            "/api/auth/google/",
+            {"id_token": "valid-token"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("access", response.data)
+        self.assertIn("refresh", response.data)
+        self.assertFalse(response.data["created"])
+        user.refresh_from_db()
+        self.assertEqual(user.google_subject, "google-subject-existing")
+        self.assertTrue(user.is_email_verified)
+
+    @override_settings(GOOGLE_OAUTH_CLIENT_IDS=["google-client.apps.googleusercontent.com"])
+    @patch("accounts.serializers.jwt.decode")
+    @patch("accounts.serializers.jwt.PyJWKClient")
+    def test_google_new_user_creates_account_without_campus_verification(
+        self,
+        jwks_client_class,
+        decode,
+    ):
+        jwks_client_class.return_value.get_signing_key_from_jwt.return_value.key = object()
+        decode.return_value = {
+            "sub": "google-subject-new",
+            "email": "google.new@example.com",
+            "email_verified": True,
+            "aud": "google-client.apps.googleusercontent.com",
+        }
+
+        response = self.client.post(
+            "/api/auth/google/",
+            {"id_token": "valid-token"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["created"])
+        user = get_user_model().objects.get(email="google.new@example.com")
+        self.assertEqual(user.google_subject, "google-subject-new")
+        self.assertTrue(user.is_email_verified)
+        self.assertFalse(user.is_verified)
+        self.assertFalse(user.is_campus_user)
+
+    @override_settings(GOOGLE_OAUTH_CLIENT_IDS=["google-client.apps.googleusercontent.com"])
+    @patch("accounts.serializers.jwt.decode")
+    @patch("accounts.serializers.jwt.PyJWKClient")
+    def test_google_missing_subject_is_rejected(
+        self,
+        jwks_client_class,
+        decode,
+    ):
+        jwks_client_class.return_value.get_signing_key_from_jwt.return_value.key = object()
+        decode.return_value = {
+            "email": "missing.subject@example.com",
+            "email_verified": True,
+            "aud": "google-client.apps.googleusercontent.com",
+        }
+
+        response = self.client.post(
+            "/api/auth/google/",
+            {"id_token": "valid-token"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("subject", str(response.data).lower())

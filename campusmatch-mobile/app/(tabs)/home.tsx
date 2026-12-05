@@ -22,6 +22,7 @@ import {
   Alert,
   ToastAndroid,
   TouchableWithoutFeedback,
+  type ViewToken,
 } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useFocusEffect } from "@react-navigation/native";
@@ -35,6 +36,7 @@ import {
   getMyPosts,
   getPost,
   likePost,
+  savePost,
   likeComment,
   commentOnPost,
   editComment,
@@ -83,8 +85,10 @@ import {
 import { getDiscoveryReasonBadge } from "@/src/discovery/discovery-reason-badge";
 import { CreatePostCard } from "@/components/home/create-post-card";
 import { HomeFeedPost } from "@/components/home/home-feed-post";
-import { NotificationBell } from "@/components/notifications/notification-bell";
+import { PostMediaViewer } from "@/components/home/post-media-viewer";
+import { HeaderActions } from "@/components/header-actions";
 import { usePostEngagementStore, mergePostWithEngagement } from "@/src/posts/post-engagement-store";
+import { applySavedPostState, useSavedPostStore } from "@/src/posts/saved-post-store";
 import { showSubtleErrorToast } from "@/src/ui/subtle-toast";
 
 const COLORS = {
@@ -734,10 +738,12 @@ export function HomeFeedScreen({ mode = "home" }: HomeFeedScreenProps) {
     focusPostId,
     focusCommentId,
     openComments: openCommentsParam,
+    openMedia: openMediaParam,
   } = useLocalSearchParams<{
     focusPostId?: string;
     focusCommentId?: string;
     openComments?: string;
+    openMedia?: string;
   }>();
   const feedMediaWidth = Math.max(screenWidth - 32, 240);
   const isMyPostsMode = mode === "my_posts";
@@ -772,6 +778,11 @@ export function HomeFeedScreen({ mode = "home" }: HomeFeedScreenProps) {
   const [heartFlashPostId, setHeartFlashPostId] = useState<string | null>(null);
   const [postMediaAspectRatios] = useState<Record<string, number>>({});
   const [postMediaPageById, setPostMediaPageById] = useState<Record<string, number>>({});
+  const [activeFeedVideoPostId, setActiveFeedVideoPostId] = useState<string | null>(null);
+  const [mediaViewerTarget, setMediaViewerTarget] = useState<{
+    post: PostWithUI;
+    index: number;
+  } | null>(null);
   const [suggestions, setSuggestions] = useState<SuggestedProfile[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
   const [showInlineSuggestionModule, setShowInlineSuggestionModule] = useState(false);
@@ -793,11 +804,12 @@ export function HomeFeedScreen({ mode = "home" }: HomeFeedScreenProps) {
   const [, startFilterTransition] = useTransition();
   const deferredSelectedFilter = useDeferredValue(selectedFilter);
   const {
+    keyboardVisible: commentsKeyboardVisible,
     keyboardOffset: commentsKeyboardOffset,
     animatedKeyboardOffset: commentsKeyboardOffsetAnim,
   } = useKeyboardOffset({
     bottomInset: insets.bottom,
-    enabled: activeCommentsPostId !== null,
+    enabled: activeCommentsPostId !== null || mediaViewerTarget !== null,
     extraOffset: Platform.OS === "android" ? 14 : 0,
     subtractBottomInset: Platform.OS === "ios",
   });
@@ -831,6 +843,9 @@ export function HomeFeedScreen({ mode = "home" }: HomeFeedScreenProps) {
   const feedListRef = useRef<FlatList<any> | null>(null);
   const commentInputRef = useRef<TextInput | null>(null);
   const postsRef = useRef<PostWithUI[]>([]);
+  const saveBusyPostIdsRef = useRef<Set<string>>(new Set());
+  const savedPostIds = useSavedPostStore((state) => state.savedPostIds);
+  const setPostSaved = useSavedPostStore((state) => state.setPostSaved);
   const prefetchingPageRef = useRef<number | null>(null);
   const lastPrefetchTriggerPageRef = useRef<number>(0);
   const hasHydratedFromCacheRef = useRef(false);
@@ -842,6 +857,40 @@ export function HomeFeedScreen({ mode = "home" }: HomeFeedScreenProps) {
   useEffect(() => {
     postsRef.current = posts;
   }, [posts]);
+
+  useEffect(() => {
+    if (Object.keys(savedPostIds).length === 0) return;
+    setPosts((current) =>
+      current.map((post) => applySavedPostState(post, savedPostIds))
+    );
+  }, [savedPostIds]);
+
+  useEffect(() => {
+    if (openMediaParam !== "1" || !focusPostId) return;
+    const target = posts.find((post) => String(post.id) === String(focusPostId));
+    if (!target) {
+      void getPost(String(focusPostId))
+        .then((post) => {
+          const loadedPost = post as PostWithUI;
+          setPosts((current) =>
+            current.some((item) => String(item.id) === String(loadedPost.id))
+              ? current
+              : [loadedPost, ...current]
+          );
+        })
+        .catch(() => undefined);
+      return;
+    }
+    setActiveFeedVideoPostId(null);
+    setMediaViewerTarget({
+      post: applySavedPostState(target, savedPostIds),
+      index: postMediaPageById[String(target.id)] || 0,
+    });
+    router.setParams({
+      openMedia: undefined,
+      focusPostId: undefined,
+    });
+  }, [focusPostId, openMediaParam, postMediaPageById, posts, savedPostIds]);
 
   const cacheKey: HomeFeedMode = isMyPostsMode ? "my_posts" : "home";
 
@@ -1371,6 +1420,7 @@ export function HomeFeedScreen({ mode = "home" }: HomeFeedScreenProps) {
   }, [activeCommentsPostId, replyingToComment]);
 
   const closeCommentsSheet = useCallback(() => {
+    Keyboard.dismiss();
     setActiveCommentsPostId(null);
     setCommentSheetText("");
     setReplyingToComment(null);
@@ -1799,6 +1849,44 @@ export function HomeFeedScreen({ mode = "home" }: HomeFeedScreenProps) {
     }
   }, [upsellManager]);
 
+  const handleSavePost = useCallback(async (postId: string) => {
+    const key = String(postId);
+    if (saveBusyPostIdsRef.current.has(key)) return;
+    saveBusyPostIdsRef.current.add(key);
+    const current = postsRef.current.find((item) => String(item.id) === key);
+    if (!current) {
+      saveBusyPostIdsRef.current.delete(key);
+      return;
+    }
+    const nextSaved = !current.is_saved;
+    setPostSaved(key, nextSaved);
+    setPosts((items) =>
+      items.map((item) =>
+        String(item.id) === key ? { ...item, is_saved: nextSaved } : item
+      )
+    );
+    try {
+      const response = await savePost(key);
+      setPostSaved(key, response.is_saved);
+      setPosts((items) =>
+        items.map((item) =>
+          String(item.id) === key ? { ...item, is_saved: response.is_saved } : item
+        )
+      );
+    } catch (err: any) {
+      setPostSaved(key, !nextSaved);
+      setPosts((items) =>
+        items.map((item) =>
+          String(item.id) === key ? { ...item, is_saved: !nextSaved } : item
+        )
+      );
+      showSubtleErrorToast("Couldn't update saved posts. Try again.");
+      console.log("SAVE ERROR:", err?.response?.data || err?.message || err);
+    } finally {
+      saveBusyPostIdsRef.current.delete(key);
+    }
+  }, [setPostSaved]);
+
   const handleDeletePost = useCallback(async (post: PostWithUI) => {
     setPosts((prev) => prev.filter((p) => p.id !== post.id));
     try {
@@ -2112,12 +2200,49 @@ export function HomeFeedScreen({ mode = "home" }: HomeFeedScreenProps) {
     const prev = lastTapByPostRef.current[item.id] || 0;
     lastTapByPostRef.current[item.id] = now;
 
+    setActiveFeedVideoPostId(null);
+    setMediaViewerTarget({
+      post: item,
+      index: item.video_url ? 0 : postMediaPageById[item.id] || 0,
+    });
+
     if (now - prev < 300 && !item.is_liked) {
       await handleLikePost(item.id);
       setHeartFlashPostId(item.id);
       setTimeout(() => setHeartFlashPostId((current) => (current === item.id ? null : current)), 650);
     }
-  }, [handleLikePost]);
+  }, [handleLikePost, postMediaPageById]);
+
+  const handleFeedViewableItemsChanged = useRef(
+    ({ viewableItems }: { viewableItems: ViewToken[] }) => {
+      const visibleVideo = viewableItems.find(
+        ({ item }) => {
+          const candidate = item as
+            | {
+                kind?: string;
+                post?: Extract<HomeFeedItem, { kind: "post" }>["post"];
+              }
+            | undefined;
+          return candidate?.kind === "post" && Boolean(candidate.post?.video_url);
+        }
+      );
+      const visibleCandidate = visibleVideo?.item;
+      const visibleItem =
+        visibleCandidate && "post" in visibleCandidate
+          ? (visibleCandidate as HomeFeedItem)
+          : undefined;
+      if (visibleItem?.kind === "post") {
+        setActiveFeedVideoPostId(String(visibleItem.post.id));
+      } else {
+        setActiveFeedVideoPostId(null);
+      }
+    }
+  ).current;
+
+  const feedViewabilityConfig = useRef({
+    itemVisiblePercentThreshold: 65,
+    minimumViewTime: 250,
+  }).current;
 
   const suggestionPreviewProfiles = useMemo(
     () => suggestions.slice(0, SUGGESTION_PREVIEW_LIMIT),
@@ -2218,7 +2343,7 @@ export function HomeFeedScreen({ mode = "home" }: HomeFeedScreenProps) {
 
   const openProfile = useCallback((userId: string, source: string) => {
     if (currentUserId && String(currentUserId) === String(userId)) {
-      router.push("/(tabs)/profile" as any);
+      router.push("/Profile" as any);
       return;
     }
     void preloadProfileTimelinePosts(userId, 1, 8, "posts");
@@ -2293,6 +2418,7 @@ export function HomeFeedScreen({ mode = "home" }: HomeFeedScreenProps) {
         post={item}
         mediaWidth={feedMediaWidth}
         mediaAspectRatio={postMediaAspectRatios[item.id]}
+        activeVideo={activeFeedVideoPostId === String(item.id)}
         activeMediaIndex={postMediaPageById[item.id] || 0}
         heartFlashVisible={heartFlashPostId === item.id}
         commentDislikesById={commentDislikesById}
@@ -2300,6 +2426,7 @@ export function HomeFeedScreen({ mode = "home" }: HomeFeedScreenProps) {
         onLikePost={handleLikePost}
         onOpenComments={openCommentsSheet}
         onSharePost={handleSharePost}
+        onSavePost={handleSavePost}
         onOpenProfile={openProfile}
         onOpenPostOptions={setPostOptionsTarget}
         onPostImageTap={handlePostImageTap}
@@ -2319,11 +2446,13 @@ export function HomeFeedScreen({ mode = "home" }: HomeFeedScreenProps) {
       handlePostImageTap,
       handlePostMediaPageChange,
       handleSharePost,
+      handleSavePost,
       heartFlashPostId,
       openCommentsSheet,
       openProfile,
       postMediaAspectRatios,
       postMediaPageById,
+      activeFeedVideoPostId,
     ]
   );
 
@@ -2603,7 +2732,7 @@ export function HomeFeedScreen({ mode = "home" }: HomeFeedScreenProps) {
           </View>
           <View style={styles.topBarTitleRow}>
             <Text style={styles.topBarTitle}>{isMyPostsMode ? "My Posts" : "Home"}</Text>
-            <NotificationBell size={22} tintColor="#5B6EF5" />
+            <HeaderActions size={38} notificationTint="#5B6EF5" />
           </View>
 
           {isMyPostsMode ? null : (
@@ -2644,6 +2773,8 @@ export function HomeFeedScreen({ mode = "home" }: HomeFeedScreenProps) {
           data={listData}
           renderItem={renderListItem}
           keyExtractor={listKeyExtractor}
+          onViewableItemsChanged={handleFeedViewableItemsChanged}
+          viewabilityConfig={feedViewabilityConfig}
           initialNumToRender={FEED_FLATLIST_INITIAL_NUM_TO_RENDER}
           maxToRenderPerBatch={FEED_FLATLIST_MAX_TO_RENDER_PER_BATCH}
           windowSize={FEED_FLATLIST_WINDOW_SIZE}
@@ -2732,7 +2863,9 @@ export function HomeFeedScreen({ mode = "home" }: HomeFeedScreenProps) {
             style={[
               styles.commentsSheet,
               {
-                marginBottom: commentsKeyboardOffsetAnim,
+                marginBottom: commentsKeyboardVisible
+                  ? commentsKeyboardOffsetAnim
+                  : 0,
               },
             ]}
           >
@@ -3119,6 +3252,56 @@ export function HomeFeedScreen({ mode = "home" }: HomeFeedScreenProps) {
           </View>
         </View>
       </Modal>
+
+      {mediaViewerTarget ? (
+        <PostMediaViewer
+          post={applySavedPostState(
+            posts.find(
+              (post) => String(post.id) === String(mediaViewerTarget.post.id)
+            ) || mediaViewerTarget.post,
+            savedPostIds
+          )}
+          initialIndex={mediaViewerTarget.index}
+          onClose={() => {
+            const target = mediaViewerTarget.post;
+            setMediaViewerTarget(null);
+            setActiveFeedVideoPostId(target.video_url ? String(target.id) : null);
+          }}
+          onLike={() => void handleLikePost(String(mediaViewerTarget.post.id))}
+          onOpenComments={() => {
+            setReplyingToComment(null);
+          }}
+          onShare={() => void handleSharePost(mediaViewerTarget.post)}
+          onOpenProfile={() => {
+            const authorId = String(mediaViewerTarget.post.author_id);
+            setMediaViewerTarget(null);
+            openProfile(authorId, "media_viewer");
+          }}
+          onOpenMoreActions={() => setPostOptionsTarget(mediaViewerTarget.post)}
+          onSave={() => void handleSavePost(String(mediaViewerTarget.post.id))}
+          commentText={commentSheetText}
+          onCommentTextChange={setCommentSheetText}
+          onCommentSubmit={() => void handleCommentSubmit()}
+          commentSubmitting={commentSubmitting}
+          replyingToComment={replyingToComment}
+          onClearReply={clearCommentReply}
+          onCommentLike={(commentId) =>
+            void handleCommentLike(String(mediaViewerTarget.post.id), commentId)
+          }
+          onCommentDislike={(comment) =>
+            void handleCommentDislikeToggle(String(mediaViewerTarget.post.id), comment)
+          }
+          onCommentReply={(comment) =>
+            setReplyingToComment(comment)
+          }
+          commentLikeBusyById={commentLikeBusyById}
+          commentDislikesById={commentDislikesById}
+          currentUserName={currentUserDisplayName}
+          currentUserAvatar={currentUserAvatar}
+          commentInputRef={commentInputRef}
+          keyboardOffset={commentsKeyboardOffset}
+        />
+      ) : null}
     </View>
   );
 }
@@ -4579,19 +4762,20 @@ const styles = StyleSheet.create({
   },
   commentsModalRoot: {
     flex: 1,
-    backgroundColor: "rgba(38,22,49,0.22)",
+    backgroundColor: "rgba(11,10,18,0.28)",
     justifyContent: "flex-end",
-    paddingTop: 32,
+    paddingTop: 0,
   },
   commentsSheet: {
     width: "100%",
-    height: "84%",
-    minHeight: 360,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    height: "72%",
+    minHeight: 420,
+    maxHeight: "92%",
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     borderWidth: 1,
     borderColor: "rgba(255,255,255,0.72)",
-    backgroundColor: "rgba(250,245,255,0.95)",
+    backgroundColor: "#FFFFFF",
     overflow: "hidden",
     shadowColor: "#C784B2",
     shadowOffset: { width: 0, height: -8 },
@@ -4605,8 +4789,8 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
   },
   commentsHandle: {
-    width: 46,
-    height: 5,
+    width: 40,
+    height: 4,
     borderRadius: 999,
     backgroundColor: "rgba(117,106,129,0.34)",
   },

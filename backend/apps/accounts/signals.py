@@ -69,14 +69,14 @@ def notification_on_post_like(sender, instance, created, **kwargs):
 def notification_on_post_comment(sender, instance, created, **kwargs):
     """Create notification when user comments on a post."""
     if created:
-        from services import create_notification
+        from services.notification_service import send_notification
 
         try:
-            create_notification(
+            send_notification(
                 recipient=instance.post.author,
                 actor=instance.author,
                 notification_type="post_comment",
-                metadata={
+                context={
                     "post_id": str(instance.post.id),
                     "comment_id": str(instance.id),
                     "preview": (
@@ -85,6 +85,8 @@ def notification_on_post_comment(sender, instance, created, **kwargs):
                         else "Commented on your post"
                     ),
                 },
+                delivery_channels=["in_app", "push"],
+                delivery_key=f"post_comment:{instance.id}",
             )
         except Exception as e:
             logger.error(f"Error creating post comment notification: {e}")
@@ -109,18 +111,20 @@ def notification_on_comment_like(sender, instance, created, **kwargs):
                 return
 
             # Create notification with post and comment metadata (match previous view behavior)
-            from services.notification_service import create_notification
+            from services.notification_service import send_notification
 
             preview = getattr(instance.comment, "text", "")[:80]
-            create_notification(
+            send_notification(
                 recipient=instance.comment.author,
                 actor=instance.user,
                 notification_type="comment_like",
-                metadata={
+                context={
                     "post_id": str(instance.comment.post.id),
                     "comment_id": str(instance.comment.id),
                     "preview": preview,
                 },
+                delivery_channels=["in_app", "push"],
+                delivery_key=f"comment_like:{instance.comment.id}:{instance.user_id}",
             )
         except Exception as e:
             logger.error(f"Error creating comment like notification: {e}")
@@ -147,14 +151,14 @@ def notification_on_story_like(sender, instance, created, **kwargs):
 def notification_on_story_reply(sender, instance, created, **kwargs):
     """Create notification when user replies to a story."""
     if created:
-        from services import create_notification
+        from services.notification_service import send_notification
 
         try:
-            create_notification(
+            send_notification(
                 recipient=instance.story.author,
                 actor=instance.user,
                 notification_type="story_replied",
-                metadata={
+                context={
                     "story_id": str(instance.story.id),
                     "reply_id": str(instance.id),
                     "preview": (
@@ -163,6 +167,8 @@ def notification_on_story_reply(sender, instance, created, **kwargs):
                         else "Replied to your story"
                     ),
                 },
+                delivery_channels=["in_app", "push"],
+                delivery_key=f"story_reply:{instance.id}",
             )
         except Exception as e:
             logger.error(f"Error creating story reply notification: {e}")

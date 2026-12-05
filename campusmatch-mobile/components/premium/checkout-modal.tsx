@@ -9,7 +9,7 @@ import {
   ActivityIndicator,
   Linking,
 } from "react-native";
-import { BlurView } from "expo-blur";
+import { SolidSurface } from "@/components/ui/solid-surface";
 import { LinearGradient } from "expo-linear-gradient";
 import { MaterialIcons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -106,7 +106,7 @@ export const CheckoutModal = React.forwardRef<View, CheckoutModalProps>(
         statusBarTranslucent
         onRequestClose={onClose}
       >
-        <BlurView intensity={80} style={styles.blurContainer}>
+        <SolidSurface intensity={80} style={styles.blurContainer}>
           <Animated.View
             style={[styles.container, { paddingTop: insets.top + 12 }]}
             entering={FadeIn.duration(300)}
@@ -281,7 +281,7 @@ export const CheckoutModal = React.forwardRef<View, CheckoutModalProps>(
               </View>
             </ScrollView>
           </Animated.View>
-        </BlurView>
+        </SolidSurface>
       </Modal>
     );
   }

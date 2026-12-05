@@ -87,7 +87,25 @@ function toNotificationTimestamp(item: AppNotification): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function sortNotificationsNewestFirst(
+  notifications: AppNotification[]
+): AppNotification[] {
+  return [...notifications].sort((left, right) => {
+    const timeDiff =
+      toNotificationTimestamp(right) - toNotificationTimestamp(left);
+    if (timeDiff !== 0) return timeDiff;
+    return String(right.id).localeCompare(String(left.id));
+  });
+}
+
 type UseNotificationsScreenStateResult = {
+  notifications: AppNotification[];
+  unreadCount: number;
+  orderedNotifications: AppNotification[];
+  initializing: boolean;
+  refreshing: boolean;
+  showClearAllConfirm: boolean;
+  setShowClearAllConfirm: Dispatch<SetStateAction<boolean>>;
   actionTarget: AppNotification | null;
   setActionTarget: Dispatch<SetStateAction<AppNotification | null>>;
   profileVisitPaywallTarget: AppNotification | null;

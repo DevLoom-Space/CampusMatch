@@ -16,6 +16,7 @@ import {
   DYNAMIC_MESH_TOP_LEFT_STRONG,
 } from "@/constants/palette";
 import { LinearGradient } from "expo-linear-gradient";
+import { WinkoraTabIcon } from "@/components/navigation/winkora-tab-icon";
 
 const ACTIVE_TAB_COLOR = AppPalette.brand.primary;
 const INACTIVE_TAB_COLOR = AppPalette.neutral.iconInactive;
@@ -78,7 +79,7 @@ export default function TabLayout() {
     home: 0,
     discovery: 0,
     chat: 0,
-    profile: 0,
+    winkora: 0,
   });
   const resolveTabKey = useCallback((routeName: string): MainTabKey | null => {
     switch (routeName) {
@@ -88,8 +89,8 @@ export default function TabLayout() {
         return "discovery";
       case "chat":
         return "chat";
-      case "profile":
-        return "profile";
+      case "winkora":
+        return "winkora";
       default:
         return null;
     }
@@ -320,18 +321,31 @@ export default function TabLayout() {
       />
 
       <Tabs.Screen
+        name="winkora"
+        options={{
+          title: "Winkora",
+          tabBarIcon: ({ size, focused }) => (
+            <WinkoraTabIcon size={size} focused={focused} />
+          ),
+          tabBarLabel: ({ focused }) => (
+            <View>
+              <Text
+                style={[
+                  styles.tabLabelBase,
+                  focused ? styles.winkoraLabelActive : styles.winkoraLabelInactive,
+                ]}
+              >
+                Winkora
+              </Text>
+            </View>
+          ),
+        }}
+      />
+
+      <Tabs.Screen
         name="profile"
         options={{
-          title: "Me",
-          tabBarIcon: ({ size, focused }) => (
-            <PremiumTabIcon
-              activeName="account"
-              inactiveName="account-outline"
-              size={size}
-              focused={focused}
-            />
-          ),
-          tabBarLabel: ({ focused }) => <PremiumTabLabel label="Me" focused={focused} />,
+          href: null,
         }}
       />
 
@@ -377,6 +391,14 @@ const styles = StyleSheet.create({
   },
   tabLabelInactive: {
     color: INACTIVE_TAB_COLOR,
+    fontWeight: "400",
+  },
+  winkoraLabelActive: {
+    color: "#C6A15B",
+    fontWeight: "700",
+  },
+  winkoraLabelInactive: {
+    color: "#AFA07A",
     fontWeight: "400",
   },
   chatIconWrap: {

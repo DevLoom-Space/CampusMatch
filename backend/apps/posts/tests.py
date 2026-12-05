@@ -1,12 +1,14 @@
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
+import base64
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from accounts.models import Notification
 from discovery.models import Follow
-from posts.models import Comment, CommentLike, Post, PostLike
+from posts.models import Comment, CommentLike, Post, PostLike, SavedPost
 from profiles.models import Photo, Profile
 
 
@@ -38,6 +40,92 @@ class PostReactionAndCommentTests(APITestCase):
             author=self.author,
             caption="Campus vibes",
         )
+
+    def test_create_post_returns_detail_with_id(self):
+        self.client.force_authenticate(self.author)
+        response = self.client.post(
+            "/api/posts/",
+            {"caption": "A newly created post"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertIn("id", response.data)
+        self.assertEqual(response.data["caption"], "A newly created post")
+        self.assertEqual(str(response.data["author_id"]), str(self.author.id))
+
+    def test_post_upload_accepts_valid_three_minute_size_video(self):
+        self.client.force_authenticate(self.author)
+        video = SimpleUploadedFile(
+            "campus-song.mp4",
+            b"\x00\x00\x00\x18ftypmp42" + (b"0" * (1024 * 1024 * 3)),
+            content_type="video/mp4",
+        )
+
+        response = self.client.post(
+            "/api/posts/upload/",
+            {"file": video},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertIn("url", response.data)
+
+    def test_post_upload_accepts_valid_photo(self):
+        self.client.force_authenticate(self.author)
+        png_bytes = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+            "YAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+        )
+        photo = SimpleUploadedFile(
+            "campus-photo.png",
+            png_bytes,
+            content_type="image/png",
+        )
+
+        response = self.client.post(
+            "/api/posts/upload/",
+            {"file": photo},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertIn("url", response.data)
+
+    def test_post_upload_rejects_standalone_audio(self):
+        self.client.force_authenticate(self.author)
+        audio = SimpleUploadedFile(
+            "campus-song.mp3",
+            b"ID3" + (b"0" * 1024),
+            content_type="audio/mpeg",
+        )
+
+        response = self.client.post(
+            "/api/posts/upload/",
+            {"file": audio},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("only photos and videos", str(response.data).lower())
+
+    def test_saved_endpoint_returns_only_authenticated_users_saved_posts(self):
+        other_post = Post.objects.create(
+            author=self.viewer,
+            caption="Private bookmark candidate",
+        )
+        SavedPost.objects.create(post=self.post, user=self.viewer)
+        SavedPost.objects.create(post=other_post, user=self.author)
+        self.client.force_authenticate(self.viewer)
+
+        response = self.client.get("/api/posts/saved/")
+
+        self.assertEqual(response.status_code, 200)
+        result_ids = [
+            str(post["id"]) for post in response.data["results"]
+        ]
+        self.assertEqual(result_ids, [str(self.post.id)])
+        self.assertTrue(response.data["results"][0]["is_saved"])
 
     def test_default_like_endpoint_toggles_love_reaction(self):
         self.client.force_authenticate(self.viewer)
@@ -295,6 +383,15 @@ class HomeFeedPostOptionsTests(APITestCase):
 
         response = self.client.post(f"/api/posts/{own_post.id}/mute_author/")
         self.assertEqual(response.status_code, 403)
+
+    def test_authenticated_user_owns_posts_appear_in_home_feed(self):
+        own_post = Post.objects.create(author=self.viewer, caption="my newest post")
+
+        response = self.client.get("/api/posts/feed/home/")
+
+        self.assertEqual(response.status_code, 200)
+        result_ids = [str(row["id"]) for row in response.data["results"]]
+        self.assertIn(str(own_post.id), result_ids)
 
 
 class MyPostsPermissionsTests(APITestCase):

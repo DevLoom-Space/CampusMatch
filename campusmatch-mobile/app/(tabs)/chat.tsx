@@ -19,7 +19,7 @@ import { useFocusEffect, useIsFocused } from "@react-navigation/native";
 import { Feather, MaterialIcons } from "@expo/vector-icons";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import { LinearGradient } from "expo-linear-gradient";
-import { BlurView } from "expo-blur";
+import { SolidSurface } from "@/components/ui/solid-surface";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useShallow } from "zustand/react/shallow";
@@ -49,7 +49,6 @@ import { useAuthStore } from "@/src/api/store/authStore";
 import {
   formatUnreadBadgeCount,
 } from "@/src/chat/unread-selectors";
-
 const COLORS = {
   primary: AppPalette.brand.primary,
   background: AppPalette.background.base,
@@ -1781,7 +1780,7 @@ export default function ChatScreen() {
           android_ripple={{ color: "rgba(255,255,255,0.24)", borderless: false }}
           style={styles.newChatFabPressable}
         >
-          <BlurView intensity={40} tint="light" style={styles.newChatFabBlur}>
+          <SolidSurface intensity={40} tint="light" style={styles.newChatFabBlur}>
             <LinearGradient
               colors={[AppPalette.brand.primaryDark, AppPalette.brand.primary]}
               start={{ x: 0, y: 0 }}
@@ -1790,7 +1789,7 @@ export default function ChatScreen() {
             >
               <MaterialIcons name="chat-bubble" size={24} color="#FFFFFF" />
             </LinearGradient>
-          </BlurView>
+          </SolidSurface>
         </Pressable>
       </Animated.View>
       </View>

@@ -4,4 +4,6 @@ Welcome to CampusMatch.
 
 Your profile is ready and your campus community is waiting. Start by adding a photo and connecting with people around your campus.
 
-CampusMatch
+Open CampusMatch: {{ action_url }}
+
+— CampusMatch Team

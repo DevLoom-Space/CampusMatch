@@ -14,6 +14,7 @@ export type RegisterPayload = {
 
 export type GoogleAuthPayload = {
   id_token: string;
+  referral_code?: string;
 };
 
 export type SubscriptionPlan = {
@@ -158,9 +159,21 @@ export async function changePassword(payload: ChangePasswordPayload) {
   return response.data as { message: string };
 }
 
-export async function saveExpoPushToken(expoPushToken: string) {
+export async function saveExpoPushToken(
+  expoPushToken: string,
+  deviceId?: string
+) {
   const response = await api.post("/auth/push-token/", {
     expo_push_token: expoPushToken,
+    device_id: deviceId,
+    platform: "android",
   });
   return response.data as { saved: boolean };
+}
+
+export async function removeExpoPushToken(expoPushToken: string) {
+  const response = await api.delete("/auth/push-token/remove/", {
+    data: { expo_push_token: expoPushToken },
+  });
+  return response.data as { removed: boolean };
 }

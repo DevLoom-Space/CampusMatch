@@ -33,7 +33,6 @@ import { usePremiumUpsellManager } from "@/src/upsell/use-premium-upsell-manager
 import { useFollowStateStore } from "@/src/social/follow-state-store";
 import { useDiscoveryActions } from "@/src/discovery/use-discovery-actions";
 import { useDiscoveryProfileActionsStore } from "@/src/discovery/discovery-profile-actions-store";
-
 const COLORS = {
   primary: "#F45F7A",
   text: "#251A2B",

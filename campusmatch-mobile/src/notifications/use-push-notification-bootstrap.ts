@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import { Platform } from "react-native";
 
@@ -36,6 +37,15 @@ type Params = {
 };
 
 const PUSH_TOKEN_RETRY_DELAY_MS = PUSH_CONFIG.RETRY_DELAY_MS;
+const PUSH_DEVICE_ID_KEY = "campusmatch-push-device-id";
+
+async function getPushDeviceId() {
+  const existing = await AsyncStorage.getItem(PUSH_DEVICE_ID_KEY);
+  if (existing) return existing;
+  const generated = `android-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  await AsyncStorage.setItem(PUSH_DEVICE_ID_KEY, generated);
+  return generated;
+}
 
 async function fetchExpoPushTokenWithRetry(
   Notifications: typeof import("expo-notifications"),
@@ -111,14 +121,39 @@ export function usePushNotificationBootstrap({
         const Notifications = await import("expo-notifications");
 
         if (Platform.OS === "android") {
-          await Notifications.setNotificationChannelAsync("calls", {
+          // IMPORTANT: Android channel settings are immutable after creation.
+          // Once a channel exists, calling setNotificationChannelAsync again
+          // with the same id silently ignores importance / sound / vibration
+          // changes, because those belong to the user from that point on. The
+          // only way to ship new defaults is a new channel id, so this is
+          // versioned. Bump the suffix (and CALL_NOTIFICATION_CHANNEL_ID on the
+          // backend) whenever these values need to change again.
+          await Notifications.setNotificationChannelAsync("calls_v2", {
             name: "Calls",
+            description: "Incoming voice and video calls",
             importance: Notifications.AndroidImportance.MAX,
             sound: "default",
-            vibrationPattern: [0, 250, 250, 250],
+            // A ring-like cadence. The previous [0, 250, 250, 250] was a short
+            // double buzz that read as a message, not a call.
+            vibrationPattern: [0, 1000, 600, 1000, 600, 1000],
+            enableVibrate: true,
+            // Calls should cut through Do Not Disturb. Android only honours
+            // this once the user grants notification policy access; without it
+            // the flag is ignored rather than failing.
+            bypassDnd: true,
+            enableLights: true,
+            lightColor: "#6D5DF6",
+            // A ringing call is transient — it should not leave a badge count.
+            showBadge: false,
             lockscreenVisibility:
               Notifications.AndroidNotificationVisibility.PUBLIC,
           });
+
+          // Remove the superseded channel so users do not see two "Calls"
+          // entries in system notification settings.
+          await Notifications.deleteNotificationChannelAsync("calls").catch(
+            () => null
+          );
         }
 
         await Notifications.setNotificationCategoryAsync("incoming-call", [
@@ -162,7 +197,7 @@ export function usePushNotificationBootstrap({
         if (!mounted) return;
 
         try {
-          await saveExpoPushToken(expoPushToken);
+          await saveExpoPushToken(expoPushToken, await getPushDeviceId());
           if (__DEV__) {
             console.log("[push] registered expo token", {
               userId: authUserId,

@@ -582,12 +582,12 @@ export default function NotificationsScreen() {
           message="This will remove all notifications from this list."
           confirmLabel="Clear All"
           cancelLabel="Cancel"
-          isLoading={clearAllMutation.isPending}
+          isLoading={clearAllPending}
           onConfirm={() => {
             void handleClearAll();
           }}
           onCancel={() => {
-            if (!clearAllMutation.isPending) {
+            if (!clearAllPending) {
               setShowClearAllConfirm(false);
             }
           }}

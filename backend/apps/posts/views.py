@@ -12,11 +12,9 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from accounts.models import Notification
-from accounts.services.expo_push import send_expo_push
-
-from .models import Comment, CommentLike, Post, PostFeedPreference, PostLike
+from .models import Comment, CommentLike, Post, PostFeedPreference, PostLike, SavedPost
 from .serializers import CommentSerializer, PostCreateSerializer, PostDetailSerializer
+from utils.upload_validation import validate_post_upload
 
 
 class PostViewSet(viewsets.ModelViewSet):
@@ -76,6 +74,14 @@ class PostViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(author=self.request.user)
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        post = serializer.save(author=request.user)
+        detail_serializer = PostDetailSerializer(post, context=self.get_serializer_context())
+        headers = self.get_success_headers(detail_serializer.data)
+        return Response(detail_serializer.data, status=status.HTTP_201_CREATED, headers=headers)
 
     def _ensure_owner(self, post):
         if post.author_id != self.request.user.id:
@@ -140,31 +146,6 @@ class PostViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(queryset, many=True)
         return Response(serializer.data)
 
-    def _actor_name(self, user):
-        return getattr(getattr(user, "profile", None), "full_name", None) or "Someone"
-
-    def _create_notification(self, *, recipient, actor, notification_type, metadata):
-        Notification.objects.create(
-            recipient=recipient,
-            actor=actor,
-            notification_type=notification_type,
-            metadata=metadata,
-        )
-
-    def _send_push_if_enabled(self, *, recipient, title, body, data):
-        if not (
-            getattr(recipient, "notifications_enabled", False)
-            and getattr(recipient, "expo_push_token", None)
-        ):
-            return
-
-        send_expo_push(
-            token=recipient.expo_push_token,
-            title=title,
-            body=body,
-            data=data,
-        )
-
     def _record_feed_preference(self, *, post, preference_type):
         if post.author_id == self.request.user.id:
             raise PermissionDenied("You cannot set feed preferences on your own post.")
@@ -183,6 +164,8 @@ class PostViewSet(viewsets.ModelViewSet):
             return Response(
                 {"error": "No file provided."}, status=status.HTTP_400_BAD_REQUEST
             )
+
+        validate_post_upload(uploaded_file)
 
         safe_name = get_valid_filename(uploaded_file.name or "post-media")
         saved_path = default_storage.save(
@@ -209,6 +192,7 @@ class PostViewSet(viewsets.ModelViewSet):
             or request.data.get("reaction")
             or PostLike.REACTION_LOVE
         )
+
         valid_reactions = {choice[0] for choice in PostLike.REACTION_CHOICES}
         if requested_reaction not in valid_reactions:
             return Response(
@@ -236,24 +220,6 @@ class PostViewSet(viewsets.ModelViewSet):
             )
             created = True
 
-        if post_like and post.author_id != request.user.id:
-            sender_name = self._actor_name(request.user)
-            self._create_notification(
-                recipient=post.author,
-                actor=request.user,
-                notification_type="post_like",
-                metadata={
-                    "post_id": str(post.id),
-                    "reaction_type": requested_reaction,
-                },
-            )
-            self._send_push_if_enabled(
-                recipient=post.author,
-                title="New reaction",
-                body=f"{sender_name} reacted to your post",
-                data={"type": "post_like", "post_id": str(post.id)},
-            )
-
         refreshed_post = self.get_queryset().get(pk=post.pk)
         serializer = PostDetailSerializer(refreshed_post, context={"request": request})
         return Response(
@@ -274,6 +240,32 @@ class PostViewSet(viewsets.ModelViewSet):
         )
 
     @action(detail=True, methods=["post"], permission_classes=[IsAuthenticated])
+    def save(self, request, pk=None):
+        post = self.get_object()
+        saved_post, created = SavedPost.objects.get_or_create(
+            post=post, user=request.user
+        )
+        if not created:
+            saved_post.delete()
+        return Response({"is_saved": created})
+
+    @action(detail=False, methods=["get"], permission_classes=[IsAuthenticated])
+    def saved(self, request):
+        queryset = (
+            self.get_queryset()
+            .filter(saves__user=request.user)
+            .distinct()
+            .order_by("-saves__created_at")
+        )
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = self.get_serializer(queryset, many=True)
+        return Response(serializer.data)
+
+    @action(detail=True, methods=["post"], permission_classes=[IsAuthenticated])
     def comment(self, request, pk=None):
         """Add a comment to a post."""
         post = self.get_object()
@@ -282,30 +274,6 @@ class PostViewSet(viewsets.ModelViewSet):
             comment = Comment.objects.create(
                 post=post, author=request.user, text=serializer.validated_data["text"]
             )
-
-            if post.author_id != request.user.id:
-                sender_name = self._actor_name(request.user)
-                preview = comment.text[:80]
-                self._create_notification(
-                    recipient=post.author,
-                    actor=request.user,
-                    notification_type="post_comment",
-                    metadata={
-                        "post_id": str(post.id),
-                        "comment_id": str(comment.id),
-                        "preview": preview,
-                    },
-                )
-                self._send_push_if_enabled(
-                    recipient=post.author,
-                    title="New comment",
-                    body=f"{sender_name}: {comment.text[:50]}",
-                    data={
-                        "type": "post_comment",
-                        "post_id": str(post.id),
-                        "comment_id": str(comment.id),
-                    },
-                )
 
             return Response(
                 CommentSerializer(comment, context={"request": request}).data,

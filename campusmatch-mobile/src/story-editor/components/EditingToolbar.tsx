@@ -1,6 +1,6 @@
 import React from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { BlurView } from "expo-blur";
+import { SolidSurface } from "@/components/ui/solid-surface";
 import { MaterialIcons } from "@expo/vector-icons";
 
 export type EditingMode =
@@ -67,9 +67,9 @@ export function EditingToolbar({ mode, onModeChange }: EditingToolbarProps) {
 
   return (
     <View style={styles.toolbarWrap}>
-      <BlurView intensity={46} tint="dark" style={styles.toolbar}>
+      <SolidSurface intensity={46} tint="dark" style={styles.toolbar}>
         <ToolButtons mode={mode} onModeChange={onModeChange} />
-      </BlurView>
+      </SolidSurface>
     </View>
   );
 }

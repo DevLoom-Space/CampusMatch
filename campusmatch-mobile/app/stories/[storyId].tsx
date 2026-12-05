@@ -18,7 +18,7 @@ import {
   View,
 } from "react-native";
 import { useLocalSearchParams, router } from "expo-router";
-import { BlurView } from "expo-blur";
+import { SolidSurface } from "@/components/ui/solid-surface";
 import { LinearGradient } from "expo-linear-gradient";
 import { StatusBar } from "expo-status-bar";
 import { MaterialIcons } from "@expo/vector-icons";
@@ -1233,7 +1233,7 @@ export default function StoryViewerScreen() {
     return (
       <View style={styles.center}>
         <StatusBar style="light" translucent backgroundColor="transparent" />
-        <BlurView intensity={40} tint="dark" style={styles.unavailableCard}>
+        <SolidSurface intensity={40} tint="dark" style={styles.unavailableCard}>
           <Text style={styles.unavailableTitle}>This status is no longer available</Text>
           <Text style={styles.unavailableText}>It may have expired or been removed.</Text>
           <View style={styles.unavailableActions}>
@@ -1265,7 +1265,7 @@ export default function StoryViewerScreen() {
               </Pressable>
             ) : null}
           </View>
-        </BlurView>
+        </SolidSurface>
       </View>
     );
   }
@@ -1337,7 +1337,7 @@ export default function StoryViewerScreen() {
           </View>
 
           <View style={styles.identityRow}>
-            <BlurView intensity={24} tint="dark" style={styles.identityCard}>
+            <SolidSurface intensity={24} tint="dark" style={styles.identityCard}>
               <View style={styles.identityLeft}>
                 <AppAvatar
                   uri={currentStory.author_photo}
@@ -1375,7 +1375,7 @@ export default function StoryViewerScreen() {
                   <MaterialIcons name="close" size={20} color="#FFFFFF" />
                 </Pressable>
               </View>
-            </BlurView>
+            </SolidSurface>
           </View>
         </View>
 
@@ -1406,9 +1406,9 @@ export default function StoryViewerScreen() {
           ]}
         > 
           {!!currentStory.caption ? (
-            <BlurView intensity={18} tint="dark" style={styles.captionPill}>
+            <SolidSurface intensity={18} tint="dark" style={styles.captionPill}>
               <Text style={styles.captionText} numberOfLines={2}>{currentStory.caption}</Text>
-            </BlurView>
+            </SolidSurface>
           ) : null}
 
           {replyFeedback ? (
@@ -1421,9 +1421,9 @@ export default function StoryViewerScreen() {
                 },
               ]}
             >
-              <BlurView intensity={18} tint="dark" style={styles.replyFeedbackPill}>
+              <SolidSurface intensity={18} tint="dark" style={styles.replyFeedbackPill}>
                 <Text style={styles.replyFeedbackText}>{replyFeedback}</Text>
-              </BlurView>
+              </SolidSurface>
             </Animated.View>
           ) : null}
 
@@ -1431,7 +1431,7 @@ export default function StoryViewerScreen() {
           {isOwner ? (
             /* ── Owner mode: tap to see viewers ── */
             <Pressable onPress={openViewersSheet}>
-              <BlurView intensity={26} tint="dark" style={styles.viewersBar}>
+              <SolidSurface intensity={26} tint="dark" style={styles.viewersBar}>
                 <View style={styles.viewersBarContent}>
                   <MaterialIcons name="visibility" size={17} color={COLORS.lightText} />
                   <Text style={styles.viewersBarText}>{ownerAudienceCount} views</Text>
@@ -1443,11 +1443,11 @@ export default function StoryViewerScreen() {
                   ) : null}
                 </View>
                 <Text style={styles.viewersBarCta}>Tap to see viewers</Text>
-              </BlurView>
+              </SolidSurface>
             </Pressable>
           ) : (
             /* ── Viewer mode: reply bar ── */
-            <BlurView intensity={26} tint="dark" style={styles.replyBar}>
+            <SolidSurface intensity={26} tint="dark" style={styles.replyBar}>
               <ComposerTextField
                 value={replyText}
                 onChangeText={handleReplyChange}
@@ -1527,7 +1527,7 @@ export default function StoryViewerScreen() {
                 </Pressable>
               </Animated.View>
             </View>
-          </BlurView>
+          </SolidSurface>
           )}
           </Animated.View>
         </Animated.View>

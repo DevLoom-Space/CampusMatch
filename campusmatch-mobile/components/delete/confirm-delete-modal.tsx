@@ -8,7 +8,7 @@ import {
   StyleSheet,
   Platform,
 } from "react-native";
-import { BlurView } from "expo-blur";
+import { SolidSurface } from "@/components/ui/solid-surface";
 import * as Haptics from "expo-haptics";
 
 export type ConfirmDeleteModalProps = {
@@ -95,9 +95,9 @@ export function ConfirmDeleteModal({
       <Pressable style={styles.backdrop} onPress={onCancel}>
         <Pressable>
           {Platform.OS === "ios" ? (
-            <BlurView intensity={50} tint="light" style={styles.blurWrap}>
+            <SolidSurface intensity={50} tint="light" style={styles.blurWrap}>
               {Inner}
-            </BlurView>
+            </SolidSurface>
           ) : (
             <View style={styles.androidWrap}>{Inner}</View>
           )}

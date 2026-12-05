@@ -14,7 +14,7 @@ import { router, type Href } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
 import { Image as ExpoImage } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
-import { BlurView } from "expo-blur";
+import { SolidSurface } from "@/components/ui/solid-surface";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -161,11 +161,11 @@ export function ProfileViewScreen({
       case "chat":
         return "/(tabs)/chat";
       case "preview":
-        return "/(tabs)/profile";
+        return "/Profile";
       case "home":
         return "/(tabs)/home";
-      default:
-        return isOwnProfileView ? "/(tabs)/profile" : "/(tabs)/home";
+        default:
+        return isOwnProfileView ? "/Profile" : "/(tabs)/home";
     }
   }, [isOwnProfileView, source]);
   const handleSafeBack = useCallback(() => {
@@ -362,7 +362,7 @@ export function ProfileViewScreen({
   const openProfile = useCallback(
     (targetUserId: string, nextSource: string) => {
       if (authUserId && String(authUserId) === String(targetUserId)) {
-        router.push("/(tabs)/profile" as any);
+        router.push("/Profile" as any);
         return;
       }
 
@@ -1039,7 +1039,7 @@ export function ProfileViewScreen({
           },
         ]}
       >
-        <BlurView intensity={92} style={StyleSheet.absoluteFillObject} />
+        <SolidSurface style={StyleSheet.absoluteFillObject} />
         <View style={styles.stickyTopBarInner}>
           <Text style={styles.stickyTopBarTitle} numberOfLines={1}>
             {profile?.full_name}

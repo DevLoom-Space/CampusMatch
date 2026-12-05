@@ -1,6 +1,6 @@
 Hey {{ display_name }},
 
-Use this code to verify your CampusMatch email:
+Use this code to finish confirming your CampusMatch account:
 
 {{ code }}
 
@@ -8,4 +8,6 @@ This code expires in {{ expiry_minutes }} minutes.
 
 If you did not request this code, you can safely ignore this email.
 
-CampusMatch
+Open CampusMatch: {{ action_url }}
+
+— CampusMatch Team
