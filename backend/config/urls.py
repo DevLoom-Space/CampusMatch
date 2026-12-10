@@ -8,7 +8,17 @@ from rest_framework_simplejwt.views import TokenRefreshView
 from config.media import serve_media
 
 
+from django.http import JsonResponse
+
+
+
+def health_check(request):
+    return JsonResponse({"status": "ok"})
+
+
+
 urlpatterns = [
+    path("health/", health_check, name="health_check"),
     path("admin/", admin.site.urls),
     path("api/auth/", include("accounts.urls")),
     path("api/profile/", include("profiles.urls")),
