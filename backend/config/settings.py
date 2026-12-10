@@ -20,12 +20,15 @@ SECRET_KEY = os.getenv(
 DEBUG = os.getenv("DEBUG", "false").lower() in ("1", "true", "yes")
 
 ALLOWED_HOSTS = [
-    host
+    host.strip()
     for host in os.getenv(
         "ALLOWED_HOSTS", "127.0.0.1,localhost,10.0.2.2,192.168.100.20"
     ).split(",")
     if host.strip()
 ]
+# Railway healthchecks are sent with this Host header.
+if "healthcheck.railway.app" not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append("healthcheck.railway.app")
 # Email settings
 # Provider defaults are selected by EMAIL_PROVIDER, but every value remains
 # overridable via environment variables so swapping providers stays simple.
