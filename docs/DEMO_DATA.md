@@ -6,6 +6,34 @@ profiles, downloads distinct adult synthetic portraits, and grants the
 entitlement. It does not create payment transactions or claim email, campus, or
 identity verification. Newly created accounts have unusable passwords.
 
+## Campus records
+
+The separate `seed_demo_campuses` command creates the ten demo campuses using
+the names and short codes in the existing KENET catalogue. New records are
+active and have an empty `domains` list, so this command does not enable campus
+email verification. It never updates existing campus records: inactive
+records, short-code/name conflicts, and matching names under another code are
+reported and left unchanged. Re-running the command is safe.
+
+Run locally before seeding demo profiles if there are no active campuses:
+
+```powershell
+Set-Location 'C:\Users\DevLoom\Desktop\campusmatch\backend'
+python manage.py seed_demo_campuses
+```
+
+Run on Railway only when intentionally populating its database, and replace
+`backend-service-name` with the deployed backend service:
+
+```powershell
+Set-Location 'C:\Users\DevLoom\Desktop\campusmatch'
+railway ssh --service 'backend-service-name' --environment production -- python manage.py seed_demo_campuses
+```
+
+The command is not part of deployment or release hooks. It only creates campus
+rows; it does not seed users or modify email verification, discovery, or
+matching behavior.
+
 Portraits come from the pinned
 [Serenity Synthetic Photo Dataset](https://huggingface.co/datasets/anthonyoffire/SerenitySyntheticPhotoDataset),
 released under CC0 1.0. The source tags are checked to use adult portraits and
