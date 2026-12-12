@@ -161,3 +161,7 @@ logs/
 # =====================================================
 .cache/
 coverage/
+# Google OAuth secrets
+credentials.json
+token.json
+client_secret*.json
