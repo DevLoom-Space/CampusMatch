@@ -107,6 +107,86 @@ This runs in the deployed service, so it uses the Railway PostgreSQL settings
 and mounted media volume. Railway SSH requires a registered SSH key; see the
 [Railway CLI SSH documentation](https://docs.railway.com/cli/ssh).
 
+## Social activity
+
+The separate `seed_demo_social_activity` command adds 40 posts from 20 users
+in `production_demo_profiles_v1`, 25 active stories, and demo-user likes and
+comments. Post and story images reuse existing validated portrait files under
+the batch's persistent media directory. Posts are made eligible for the
+premium account's Home feed through existing follow records; incoming profile
+likes are left unchanged. The command does not create posts attributed to the
+premium account. Demo likes and follows receive deterministic in-app
+notifications only; the seeder bypasses push-capable model receivers so it does
+not send notifications to real devices.
+
+Chat messages are added only to existing active matches with a demo-batch
+participant when the existing send-permission check allows both participants
+to send. The command never creates or reactivates a match. If no eligible chat
+exists, it reports why chat seeding was skipped. It does not seed saved-post
+records; save and unsave behavior can be tested from the Home feed, avoiding
+ambiguous ownership of private saves during cleanup.
+
+Run locally:
+
+```powershell
+Set-Location 'C:\Users\DevLoom\Desktop\campusmatch\backend'
+python manage.py seed_demo_social_activity
+```
+
+Run manually on Railway when intentionally seeding the deployed demo
+environment:
+
+```powershell
+Set-Location 'C:\Users\DevLoom\Desktop\campusmatch'
+railway ssh --service 'backend-service-name' --environment production -- python manage.py seed_demo_social_activity
+```
+
+Re-running the command keeps deterministic post/story and interaction records,
+refreshes expired seeded stories for another 24 hours, and repairs story
+audience rows and cached counters. It does not mark the premium account as
+having viewed or liked a story.
+
+Verify Home feed visibility by authenticating as the premium test account and
+requesting `/api/posts/feed/home/?page_size=50`. Verify active stories at
+`/api/stories/active/`. Chat threads appear only when an eligible active match
+already exists.
+
+Remove only social records owned by this command with:
+
+```powershell
+Set-Location 'C:\Users\DevLoom\Desktop\campusmatch\backend'
+python manage.py seed_demo_social_activity --remove-demo-social
+```
+
+The matching Railway cleanup command is:
+
+```powershell
+Set-Location 'C:\Users\DevLoom\Desktop\campusmatch'
+railway ssh --service 'backend-service-name' --environment production -- python manage.py seed_demo_social_activity --remove-demo-social
+```
+
+Removal uses deterministic record IDs and never removes users, matches,
+premium access, profile data, or incoming demo likes. A post, story, or message
+with non-seeder user activity or a genuine notification reference is retained
+and reported. Newly created seeded posts and stories store a content
+fingerprint in their seeder-owned notification metadata when those
+notifications are created. Cleanup removes them only while that fingerprint
+still matches their author, text, media URLs, and post-photo details. Edited
+content and older seeded records without a saved fingerprint are retained
+rather than guessed to be safe. Ordinary reruns do not replace post/story
+captions; conflicting edited media causes the transaction to abort instead of
+overwriting it.
+
+Message notifications store `message_id` in notification JSON metadata (there
+is no relational foreign key). Cleanup checks that metadata and retains any
+seeded message referenced by a notification. Seeder-owned notifications are
+identified by deterministic IDs and batch metadata, so cleanup can remove them
+even if the original demo actor has since been deleted. Genuine notifications
+and their referenced content are preserved.
+Run social cleanup before `seed_demo_data --remove-demo-data` if you want to
+remove social content separately; no social command runs automatically during
+deployment.
+
 ## Verification and cleanup
 
 To confirm all demo profiles are eligible, authenticate a normal test account,
