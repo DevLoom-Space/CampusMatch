@@ -3426,15 +3426,14 @@ const styles = StyleSheet.create({
   feedTabsRow: {
     flexDirection: "row",
     alignItems: "flex-end",
-    gap: 24,
+    justifyContent: "space-between",
+    width: "100%",
     paddingTop: 8,
     paddingBottom: 4,
-    paddingRight: 16,
-    backgroundColor: "rgba(109, 93, 246, 0.04)",
   },
   feedTabButton: {
     alignSelf: "flex-start",
-    paddingVertical: 2,
+    paddingVertical: 4,
   },
   feedTabText: {
     color: "#6B7280",
@@ -3442,10 +3441,10 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   feedTabTextActive: {
-    color: "#111827",
+    color: "#8B5CF6",
   },
   feedTabIndicator: {
-    marginTop: 8,
+    marginTop: 5,
     height: 3,
     borderRadius: 2,
     backgroundColor: "#8B5CF6",
