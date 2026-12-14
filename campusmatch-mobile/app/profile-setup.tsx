@@ -19,13 +19,15 @@ import {
   Text,
   TextInput,
   Animated,
-  Dimensions,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { router } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import * as ImagePicker from "expo-image-picker";
+import { StatusBar } from "expo-status-bar";
 import { MaterialIcons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AuroraBackground } from "@/components/ui/aurora-background";
 import { THEME_BG } from "@/constants/palette";
 import { ProfilePhotoEditorModal } from "@/components/profile-editor/profile-photo-editor-modal";
@@ -33,6 +35,7 @@ import { ProfilePhotoEditorModal } from "@/components/profile-editor/profile-pho
 
 
 const YEAR_OPTIONS = ["Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Postgrad"];
+const PAGE_HORIZONTAL_PADDING = 20;
 
 const COLORS = {
   primary: "#8D6AD9",
@@ -59,7 +62,9 @@ export default function ProfileSetupScreen() {
   // Wizard step state (1..3)
   const [step, setStep] = useState<number>(1);
 
-  const { width } = Dimensions.get("window");
+  const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const pageWidth = width - PAGE_HORIZONTAL_PADDING * 2;
 
   // Draft object to persist across steps (start empty, sync below)
   const [, setProfileDraft] = useState(() => ({
@@ -134,14 +139,6 @@ export default function ProfileSetupScreen() {
     }).start();
   }, [progress, step]);
 
-  // segmented control animation (gender) — translateX uses native driver
-  const [segWidth, setSegWidth] = useState(0);
-  const segAnim = useRef(new Animated.Value(gender === "female" ? 0 : 1)).current;
-  useEffect(() => {
-    const idx = gender === "female" ? 0 : 1;
-    Animated.spring(segAnim, { toValue: idx, useNativeDriver: true, speed: 20, bounciness: 8 }).start();
-  }, [gender, segAnim]);
-
   useEffect(() => {
     const load = async () => {
       try {
@@ -215,26 +212,31 @@ export default function ProfileSetupScreen() {
   }, []);
 
   const handlePickProfilePhoto = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert("Permission needed", "Allow photo access to upload your profile image.");
-      return;
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert("Permission needed", "Allow photo access to upload your profile image.");
+        return;
+      }
+
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: false,
+        quality: 0.9,
+      });
+
+      if (picked.canceled || !picked.assets?.length) {
+        return;
+      }
+
+      const localUri = picked.assets[0].uri;
+      setPendingPhotoUri(localUri);
+      setEditorImageUri(localUri);
+      setShowPhotoEditor(true);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not open your photo library.";
+      Alert.alert("Photo selection failed", message);
     }
-
-    const picked = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ["images"],
-      allowsEditing: false,
-      quality: 0.9,
-    });
-
-    if (picked.canceled || !picked.assets?.length) {
-      return;
-    }
-
-    const localUri = picked.assets[0].uri;
-    setPendingPhotoUri(localUri);
-    setEditorImageUri(localUri);
-    setShowPhotoEditor(true);
   };
 
   const handleSaveProfilePhoto = async (localUri: string) => {
@@ -396,11 +398,12 @@ export default function ProfileSetupScreen() {
         />
       </View>
       <>
+        <StatusBar style="dark" translucent backgroundColor="transparent" />
         <KeyboardAvoidingView
           style={styles.container}
           behavior={Platform.OS === "ios" ? "padding" : "height"}
         >
-          <View style={styles.progressBarOuter} pointerEvents="none">
+          <View style={[styles.progressBarOuter, { top: insets.top }]} pointerEvents="none">
             <Animated.View
               style={[
                 styles.progressBar,
@@ -413,7 +416,11 @@ export default function ProfileSetupScreen() {
           <ScrollView
             ref={scrollRef}
             style={styles.container}
-            contentContainerStyle={[styles.content, styles.contentGrow]}
+            contentContainerStyle={[
+              styles.content,
+              styles.contentGrow,
+              { paddingTop: 20 + insets.top, paddingBottom: 170 + insets.bottom },
+            ]}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
             showsVerticalScrollIndicator={false}
@@ -462,7 +469,7 @@ export default function ProfileSetupScreen() {
                       {
                         translateX: slideAnim.interpolate({
                           inputRange: [0, 1, 2],
-                          outputRange: [0, -width, -width * 2],
+                          outputRange: [0, -pageWidth, -pageWidth * 2],
                         }),
                       },
                     ],
@@ -470,7 +477,7 @@ export default function ProfileSetupScreen() {
                 ]}
               >
                 {/* Step 1: Identity */}
-                <View style={styles.stepPane}>
+                <View style={{ width: pageWidth }}>
                   <View style={styles.section}>
                     <View style={styles.sectionHeader}>
                       <View>
@@ -489,6 +496,7 @@ export default function ProfileSetupScreen() {
                           <Image
                             source={{ uri: pendingPhotoUri || profilePhotoUrl }}
                             style={styles.photoPreview}
+                            resizeMode="cover"
                           />
                         ) : (
                           <View style={styles.photoPlaceholder}>
@@ -533,6 +541,8 @@ export default function ProfileSetupScreen() {
                       placeholderTextColor={COLORS.textMuted}
                       value={fullName}
                       onChangeText={setFullName}
+                      autoCapitalize="words"
+                      autoCorrect={false}
                       onFocus={() => setFocusedField("fullName")}
                       onBlur={() => setFocusedField(null)}
                       returnKeyType="next"
@@ -548,52 +558,41 @@ export default function ProfileSetupScreen() {
                       placeholderTextColor={COLORS.textMuted}
                       keyboardType="number-pad"
                       value={age}
+                      maxLength={2}
                       onChangeText={(value) => {
                         const numeric = value.replace(/[^0-9]/g, "").slice(0, 2);
                         setAge(numeric);
                       }}
                       onFocus={() => setFocusedField("age")}
                       onBlur={() => setFocusedField(null)}
-                      returnKeyType="next"
-                      blurOnSubmit={false}
-                      onSubmitEditing={() => focusNext(courseRef)}
+                      returnKeyType="done"
+                      onSubmitEditing={() => ageRef.current?.blur()}
                     />
 
                     <View style={styles.segmentBlock}>
                       <Text style={styles.segmentLabel}>Gender</Text>
-                      <View
-                        style={styles.segmentedContainer}
-                        onLayout={(e) => setSegWidth(e.nativeEvent.layout.width)}
-                      >
-                        {/* sliding indicator */}
-                        {segWidth > 0 ? (
-                          <Animated.View
-                            style={[
-                              styles.segmentIndicator,
-                              {
-                                width: segWidth / 2,
-                                transform: [
-                                  {
-                                    translateX: segAnim.interpolate({
-                                      inputRange: [0, 1],
-                                      outputRange: [0, segWidth / 2],
-                                    }),
-                                  },
-                                ],
-                              },
-                            ]}
-                          />
-                        ) : null}
-
+                      <View style={styles.segmentedContainer}>
                         <Pressable
-                          style={[styles.segmentOption, styles.segmentOptionLeft]}
+                          accessibilityRole="radio"
+                          accessibilityState={{ checked: gender === "female" }}
+                          style={[
+                            styles.segmentOption,
+                            styles.segmentOptionLeft,
+                            gender === "female" && styles.segmentOptionActive,
+                          ]}
                           onPress={() => setGender("female")}
                         >
                           <Text style={[styles.segmentOptionText, gender === "female" && styles.segmentOptionTextActive]}>Female</Text>
                         </Pressable>
 
                         <Pressable
-                          style={[styles.segmentOption, styles.segmentOptionRight]}
+                          accessibilityRole="radio"
+                          accessibilityState={{ checked: gender === "male" }}
+                          style={[
+                            styles.segmentOption,
+                            styles.segmentOptionRight,
+                            gender === "male" && styles.segmentOptionActive,
+                          ]}
                           onPress={() => setGender("male")}
                         >
                           <Text style={[styles.segmentOptionText, gender === "male" && styles.segmentOptionTextActive]}>Male</Text>
@@ -604,7 +603,7 @@ export default function ProfileSetupScreen() {
                 </View>
 
                 {/* Step 2: Academic */}
-                <View style={styles.stepPane}>
+                <View style={{ width: pageWidth }}>
                   <View style={styles.section}>
                     <Text style={styles.sectionTitle}>Education</Text>
                     <Text style={styles.sectionSubtitle}>Where you study and your year</Text>
@@ -648,7 +647,7 @@ export default function ProfileSetupScreen() {
                 </View>
 
                 {/* Step 3: Personality */}
-                <View style={styles.stepPane}>
+                <View style={{ width: pageWidth }}>
                   <View style={styles.section}>
                     <Text style={styles.sectionTitle}>About you</Text>
                     <Text style={styles.sectionSubtitle}>Tell us more about yourself</Text>
@@ -712,18 +711,23 @@ export default function ProfileSetupScreen() {
 
           </ScrollView>
 
-            <View style={styles.bottomActions}>
+            <View style={[styles.bottomActions, { bottom: 18 + insets.bottom }]}>
               <Pressable
-                style={[styles.buttonOuter, (loading || (step === 3 && !canSubmit)) && styles.buttonDisabled]}
+                style={[styles.buttonOuter, (loading || uploadingPhoto || (step === 3 && !canSubmit)) && styles.buttonDisabled]}
                 onPress={() => {
-                  if (loading) return;
+                  if (loading || uploadingPhoto) return;
                   if (step < 3) {
+                    if (step === 1 && !gender.trim()) {
+                      Alert.alert("Select gender", "Choose your gender to continue.");
+                      scrollToField("gender");
+                      return;
+                    }
                     setStep(s => s + 1);
                   } else {
                     handleSubmitPress();
                   }
                 }}
-                disabled={loading || (step === 3 && !canSubmit)}
+                disabled={loading || uploadingPhoto || (step === 3 && !canSubmit)}
               >
                 <LinearGradient
                   colors={["#A89BD6", "#8D6AD9", "#7A5EBF"]}
@@ -823,7 +827,7 @@ const styles = StyleSheet.create({
     backgroundColor: THEME_BG,
   },
   content: {
-    paddingHorizontal: 20,
+    paddingHorizontal: PAGE_HORIZONTAL_PADDING,
     paddingTop: 20,
     paddingBottom: 170,
     backgroundColor: THEME_BG,
@@ -892,27 +896,23 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   inlineFieldLabel: {
+    color: COLORS.textStrong,
+    fontSize: 12,
     fontWeight: "700",
-    backgroundColor: "rgba(141,106,217,0.1)",
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    overflow: "hidden",
     alignSelf: "flex-start",
-    borderWidth: 1,
-    borderColor: "rgba(141,106,217,0.2)",
+    marginBottom: 8,
   },
   photoPreviewWrap: {
     alignSelf: "center",
     width: 170,
     height: 170,
-    borderRadius: 80,
+    borderRadius: 999,
     marginTop: 2,
     marginBottom: 14,
   },
   photoPreviewRing: {
     flex: 1,
-    borderRadius: 80,
+    borderRadius: 999,
     borderWidth: 1,
     borderStyle: "dashed",
     borderColor: "rgba(141,106,217,0.28)",
@@ -1039,32 +1039,6 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 2,
   },
-  genderRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginBottom: 2,
-  },
-  genderOption: {
-    flex: 1,
-    paddingVertical: 9,
-    borderRadius: 25,
-    borderWidth: 1,
-    borderColor: "rgba(141,106,217,0.22)",
-    backgroundColor: "rgba(255,255,255,0.7)",
-    alignItems: "center",
-  },
-  genderOptionActive: {
-    backgroundColor: COLORS.primary,
-    borderColor: COLORS.primary,
-  },
-  genderOptionText: {
-    color: COLORS.textMuted,
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  genderOptionTextActive: {
-    color: "#FFFFFF",
-  },
   yearChip: {
     borderWidth: 1,
     borderColor: "#E5E5E5",
@@ -1111,8 +1085,8 @@ const styles = StyleSheet.create({
   },
   bottomActions: {
     position: "absolute",
-    left: 20,
-    right: 20,
+    left: PAGE_HORIZONTAL_PADDING,
+    right: PAGE_HORIZONTAL_PADDING,
     bottom: 18,
     paddingBottom: 8,
   },
@@ -1225,37 +1199,29 @@ const styles = StyleSheet.create({
   },
   segmentedContainer: {
     width: "100%",
-    height: 40,
-    borderRadius: 50,
-    backgroundColor: "rgba(255,255,255,0.9)",
+    height: 44,
+    borderRadius: 999,
+    backgroundColor: "rgba(255,255,255,0.96)",
     borderWidth: 1,
-    borderColor: "rgba(0,0,0,0.04)",
+    borderColor: "rgba(141,106,217,0.22)",
     flexDirection: "row",
-    position: "relative",
     overflow: "hidden",
-  },
-  segmentIndicator: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    bottom: 0,
-    backgroundColor: COLORS.primary,
-    borderRadius: 50,
-    zIndex: 1,
   },
   segmentOption: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    zIndex: 2,
+  },
+  segmentOptionActive: {
+    backgroundColor: COLORS.primary,
   },
   segmentOptionLeft: {
-    borderTopLeftRadius: 50,
-    borderBottomLeftRadius: 50,
+    borderTopLeftRadius: 999,
+    borderBottomLeftRadius: 999,
   },
   segmentOptionRight: {
-    borderTopRightRadius: 50,
-    borderBottomRightRadius: 50,
+    borderTopRightRadius: 999,
+    borderBottomRightRadius: 999,
   },
   segmentOptionText: {
     color: COLORS.textStrong,
@@ -1268,10 +1234,6 @@ const styles = StyleSheet.create({
   wizardInner: {
     flexDirection: "row",
     width: "300%",
-  },
-  stepPane: {
-    width: Dimensions.get("window").width,
-    paddingRight: 20,
   },
   loginPromptLine: {
     flex: 1,
