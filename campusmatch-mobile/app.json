@@ -1,3 +1,4 @@
+
 {
   "expo": {
     "name": "CampusMatch",
@@ -12,7 +13,8 @@
       "policy": "appVersion"
     },
     "updates": {
-      "fallbackToCacheTimeout": 0
+      "fallbackToCacheTimeout": 0,
+      "url": "https://u.expo.dev/970d804a-f2fb-4c60-a35c-a614f54a4c83"
     },
     "ios": {
       "supportsTablet": false,
@@ -50,7 +52,7 @@
       ],
       "adaptiveIcon": {
         "backgroundColor": "#F5ECFF",
-         "monochromeImage": "./assets/branding/monochrome-icon.png",
+        "monochromeImage": "./assets/branding/monochrome-icon.png",
         "foregroundImage": "./assets/branding/adaptive-icon.png"
       },
       "softwareKeyboardLayoutMode": "resize",
